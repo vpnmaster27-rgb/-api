@@ -1,7 +1,7 @@
 import { rotationKey, remainingMembers, chooseRotation } from './taskRotation.js';
 import { taskStartDateKey } from './taskDates.js';
 import { createHash } from 'node:crypto';
-import { isPresentForDispatch, applyAttendanceResult } from './dispatchAttendance.js';
+import { isPresentForDispatch, applyAttendanceResult, attendanceSupervisor } from './dispatchAttendance.js';
 
 export async function rotateScheduledTasks(conn, dateKey, dispatchToday = false, attendanceCheck = isPresentForDispatch) {
   const people = await conn.query('SELECT id, account, username FROM public.users WHERE supervisor = false ORDER BY id');
@@ -82,10 +82,13 @@ export async function rotateScheduledTasks(conn, dateKey, dispatchToday = false,
       assignedToId: Number(person.account), assignedAccount: Number(person.account),
     });
     if (actual) {
-      next = applyAttendanceResult(next, await attendanceCheck(conn, person.account, dateKey));
+      const present = await attendanceCheck(conn, person.account, dateKey);
+      const supervisor = !present && !task.transferredAt && !task.assignedBy ? await attendanceSupervisor(conn) : null;
+      next = applyAttendanceResult(next, present, supervisor);
       await saveLog(task,assignment);
       next.mobileDispatchDate = dateKey;
       next.timeline = [...(task.timeline || []), { time: Date.now(), text: `自動輪派第 ${state.round} 輪：${person.username}` }];
+      if (next.assignmentSource === 'automatic_supervisor') next.timeline.push({time:Date.now(),text:`自動轉交主管：${person.username} 未出勤 → ${next.technicianName}（未分派）`});
       count++;
     }
     if (JSON.stringify(next) !== JSON.stringify(task)) {

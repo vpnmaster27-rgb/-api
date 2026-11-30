@@ -39,7 +39,7 @@ async function upsertTask(conn, task) {
       // Neither a stale plan nor an ordinary status update can rewrite who
       // received an actual automatic dispatch. Manual transfers use their endpoint.
       if (previous.mobileDispatchDate || previous.transferredAt || previous.assignedBy) {
-        for (const key of ['technicianId','technicianName','assignedTo','assignedToId','assignedAccount','assignedBy','mobileDispatchDate']) {
+        for (const key of ['technicianId','technicianName','assignedTo','assignedToId','assignedAccount','assignedBy','mobileDispatchDate','assignmentSource','assignedSupervisor','unassignedReason']) {
           if (previous[key] !== undefined) savedTask[key] = previous[key];
         }
       }
@@ -97,7 +97,8 @@ function isOverdueForApp(task, now = Date.now()) {
       if (task.status === 'parts') return 'waiting_upload';
       return 'todo';
     })());
-  return dueAt > 0 && dueAt < now && status !== 'done' && status !== 'unassigned';
+  const supervisorPending = task.assignmentSource === 'manual' && task.assignedSupervisor === true && status === 'todo';
+  return dueAt > 0 && dueAt < now && status !== 'done' && status !== 'unassigned' && !supervisorPending;
 }
 
 tasksRouter.get('/tasks', async (_req, res, next) => {
@@ -179,7 +180,7 @@ tasksRouter.post('/tasks/:id/transfer', async (req, res, next) => {
       return res.status(400).json({ message: '請選擇有效的處理人' });
     }
     const result = await withDb(async (conn) => {
-      const [person] = await conn.query('SELECT id, account, username FROM public.users WHERE account = $1', [Number(req.body.account)]);
+      const [person] = await conn.query('SELECT id, account, username, supervisor FROM public.users WHERE account = $1', [Number(req.body.account)]);
       if (!person) return { status: 400, message: '找不到指定處理人' };
       const [row] = await conn.query('SELECT payload FROM public.work_orders WHERE id = $1', [req.params.id]);
       if (!row) return { status: 404, message: '找不到此工單' };
@@ -191,7 +192,8 @@ tasksRouter.post('/tasks/:id/transfer', async (req, res, next) => {
         technicianId: Number(person.id), technicianName: person.username,
         assignedTo: person.username, assignedToId: Number(person.account), assignedAccount: Number(person.account),
         assignedBy: actor, transferredAt: time, transferredFrom: from,
-        status: 'progress', mobileStatus: 'todo', completedAt: null, companions: [],
+        assignmentSource: 'manual', assignedSupervisor: person.supervisor === true, unassignedReason: null,
+        status: 'progress', mobileStatus: 'todo', acceptedAt: null, completedAt: null, companions: [],
         mobileDispatchDate: previous.mobileDispatchDate || taipeiDateKey(),
         timeline: [...(previous.timeline || []), { time, text: `任務轉移：${from} → ${person.username}（操作人：${actor}）` }],
       });

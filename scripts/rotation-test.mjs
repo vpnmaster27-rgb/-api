@@ -34,6 +34,7 @@ function fakeDatabase() {
   const tasks=new Map(), states=new Map(), logs=new Map();
   return {tasks,states,logs,people:structuredClone(people),async query(sql,v=[]) {
     if(sql.startsWith('SELECT is_present'))return this.people.filter(p=>Number(p.account)===Number(v[0])).map(p=>({is_present:p.is_present!==false}));
+    if(sql.includes('WHERE supervisor=true'))return [{id:99,account:115070,username:'主管'}];
     if(sql.startsWith('SELECT id, account'))return structuredClone(this.people);
     if(sql.startsWith('SELECT state FROM'))return states.has(v[0]) ? [{state:structuredClone(states.get(v[0]))}] : [];
     if(sql.startsWith('SELECT id, payload'))return [...tasks].map(([id,payload])=>({id,payload:JSON.stringify(payload)}));
@@ -84,7 +85,9 @@ test('absent D still completes the round and leaves an unassigned supervisor tas
   await rotateScheduledTasks(db,'2030-01-01',true,async()=>false);
   const task=db.tasks.get('D-job');
   assert.equal(task.mobileStatus,'unassigned');
-  assert.equal(task.technicianId,null);
+  assert.equal(task.technicianId,99);
+  assert.equal(task.assignedAccount,115070);
+  assert.equal(task.assignmentSource,'automatic_supervisor');
   assert.equal(task.autoAssignment.account,4);
   assert.equal(db.logs.get('D-job').account,4);
   assert.deepEqual(db.states.get(key).used,['1','2','3','4']);

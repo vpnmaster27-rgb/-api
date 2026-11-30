@@ -66,6 +66,8 @@ App 接取任務時將開始時間寫入本機，標記完成時保存結束時�
 
 出勤不影響輪派計次。自動分派給 D 後即計 D 一次；若派送時 D 未出勤，實際任務轉為主管可見的「未分派」，保留原自動分派紀錄，之後人工轉交對象不納入輪派計算。`dispatchAttendance.js` 讀取 `users.is_present`，預設為 true，手動設為 false 後持續未出勤直到改回 true。正式打卡系統尚未串接；未來只需替換該出勤查詢，不可先從輪派候選名單排除未出勤者。人員 API 的 `isPresent` 供 Web 顯示實際出勤狀態。
 
+未出勤的任務實際指派到主管帳號：優先出勤者、再優先機電組長、最後依使用者 ID。自動轉交以 `assignmentSource=automatic_supervisor`、`mobileStatus=unassigned` 保存；人工轉移一律 `assignmentSource=manual`、`mobileStatus=todo`，並記錄 `assignedSupervisor`。App 對人工轉入主管、尚未接取的任務維持「待接取」，不因原期限已過而改列已逾期。原始 `autoAssignment` 及輪派紀錄不變。
+
 `task_rotation_states` 保存本輪名單及已派人員，`task_auto_assignments` 依工單 ID 保存獨立的原始自動分派紀錄。人工轉移不改動這些紀錄。未來工單上的 `autoAssignment.preview=true` 僅供預覽，不消耗實際輪次；當天派送才記錄實際輪派。重新排程會重新讀取後端計算結果，不能由瀏覽器改寫已發生的自動分派。
 
 首次啟用時依既有工單的原始自動排程歷程建立起始進度。無法確認原始人員的舊工單不把轉移後的人員當成自動分派對象。`npm run db:init` 包含輪派資料表結構。可執行 `node --test scripts/rotation-test.mjs` 檢查輪派與轉移隔離規則。
