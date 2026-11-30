@@ -1,7 +1,8 @@
-// Attendance integration is not connected yet. Test mode treats everyone as
-// present, matching the existing 24-hour attendance behavior.
-export async function isPresentForDispatch(_conn, _account, _dateKey) {
-  return true;
+// Temporary attendance source until clock-in integration: persistent DB flag.
+// Attendance never removes an account from the automatic rotation roster.
+export async function isPresentForDispatch(conn, account, _dateKey) {
+  const [person] = await conn.query('SELECT is_present FROM public.users WHERE account=$1', [account]);
+  return person?.is_present === true;
 }
 
 export function applyAttendanceResult(task, present) {

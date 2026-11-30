@@ -17,7 +17,7 @@ usersRouter.get('/users', async (_req, res, next) => {
   try {
     const users = await withDb(async (conn) => {
       const rows = await conn.query(
-        'SELECT id, account, username, group_label AS "group", supervisor FROM public.users ORDER BY id',
+        'SELECT id, account, username, group_label AS "group", supervisor, is_present FROM public.users ORDER BY id',
       );
       return (rows ?? []).map((row) => ({
         id: Number(row.id),
@@ -25,6 +25,7 @@ usersRouter.get('/users', async (_req, res, next) => {
         username: String(row.username ?? '').trim(),
         group: row.group == null ? null : String(row.group).trim(),
         supervisor: row.supervisor === true,
+        isPresent: row.is_present === true,
       }));
     });
 

@@ -33,6 +33,7 @@ test('daily uniqueness is preferred, strict per-task round takes precedence', ()
 function fakeDatabase() {
   const tasks=new Map(), states=new Map(), logs=new Map();
   return {tasks,states,logs,people:structuredClone(people),async query(sql,v=[]) {
+    if(sql.startsWith('SELECT is_present'))return this.people.filter(p=>Number(p.account)===Number(v[0])).map(p=>({is_present:p.is_present!==false}));
     if(sql.startsWith('SELECT id, account'))return structuredClone(this.people);
     if(sql.startsWith('SELECT state FROM'))return states.has(v[0]) ? [{state:structuredClone(states.get(v[0]))}] : [];
     if(sql.startsWith('SELECT id, payload'))return [...tasks].map(([id,payload])=>({id,payload:JSON.stringify(payload)}));
@@ -66,9 +67,12 @@ test('dispatch history persists across dates; transfer and reruns never consume 
   assert.equal(new Set(recipients.slice(4,8)).size,4);
 });
 test('legacy transfer seeds original automation recipient rather than transferee', async () => {
-  const db=fakeDatabase();db.tasks.set('old',{id:'old',title:'water',automationRuleId:'maintenance-45-items',startAt:Date.parse('2026-11-01T09:00:00+08:00'),assignedTo:'B',technicianId:2,assignedBy:'manager',timeline:[{text:'依自動化規則排程，指派給一般機電：A'}]});
-  await rotateScheduledTasks(db,'2026-12-01',true);
-  assert.equal(db.logs.get('old').account,1);
+  // Old history stays readable after renaming the group in users.group_label.
+  for (const group of ['一般機電', '機電工程師']) {
+    const db=fakeDatabase();db.tasks.set('old',{id:'old',title:'water',automationRuleId:'maintenance-45-items',startAt:Date.parse('2026-11-01T09:00:00+08:00'),assignedTo:'B',technicianId:2,assignedBy:'manager',timeline:[{text:`依自動化規則排程，指派給${group}：A`}]});
+    await rotateScheduledTasks(db,'2026-12-01',true);
+    assert.equal(db.logs.get('old').account,1);
+  }
 });
 
 test('absent D still completes the round and leaves an unassigned supervisor task', async () => {

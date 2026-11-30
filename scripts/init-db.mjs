@@ -12,6 +12,8 @@ try {
   await withDb((conn) => conn.query(rotationSchema));
   const timingSchema = await fs.readFile(new URL('../sql/work-timing.sql', import.meta.url), 'utf8');
   await withDb((conn) => conn.query(timingSchema));
+  const attendanceSchema = await fs.readFile(new URL('../sql/attendance.sql', import.meta.url), 'utf8');
+  await withDb((conn) => conn.query(attendanceSchema));
   console.log('Supabase PostgreSQL 資料表結構已就緒。');
 } finally {
   await shutdown();
