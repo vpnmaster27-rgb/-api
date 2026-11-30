@@ -14,3 +14,7 @@ CREATE TABLE IF NOT EXISTS public.task_work_times (
 CREATE INDEX IF NOT EXISTS task_work_times_report_idx ON public.task_work_times(task_kind,task_title,account);
 ALTER TABLE public.task_work_times ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.task_work_times FROM anon,authenticated,service_role;
+
+-- Add pause-aware timing to existing installations.
+ALTER TABLE public.task_work_times ADD COLUMN IF NOT EXISTS paused_ms DOUBLE PRECISION NOT NULL DEFAULT 0;
+ALTER TABLE public.task_work_times ADD COLUMN IF NOT EXISTS paused_at DOUBLE PRECISION;

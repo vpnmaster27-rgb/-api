@@ -4,6 +4,7 @@ import { requireSession } from '../authSessions.js';
 import { taskKind,validateTiming,summarizeTiming } from '../workTiming.js';
 
 export const workTimingRouter=Router();
+workTimingRouter.get('/work-times/capabilities',requireSession,(_req,res)=>res.json({pauseTiming:true}));
 workTimingRouter.post('/work-times/sync',requireSession,async(req,res,next)=>{
   try {
     const records=req.body?.records;
@@ -24,10 +25,10 @@ workTimingRouter.post('/work-times/sync',requireSession,async(req,res,next)=>{
           || task.timeline?.some(event=>String(event.text||'').startsWith(`任務轉移：${req.authUser.username} →`)&&record.startedAt<=event.time)
         );
         if(task&&!owner&&!priorOwner&&!existing){const e=new Error('此任務不屬於目前帳號');e.status=403;throw e;}
-        await conn.query(`INSERT INTO public.task_work_times(id,task_id,task_title,task_kind,account,employee_name,started_at,completed_at,revision,status)
-          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT(id) DO UPDATE SET completed_at=EXCLUDED.completed_at,revision=EXCLUDED.revision,status=EXCLUDED.status,received_at=NOW()
+        await conn.query(`INSERT INTO public.task_work_times(id,task_id,task_title,task_kind,account,employee_name,started_at,completed_at,revision,status,paused_ms,paused_at)
+          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) ON CONFLICT(id) DO UPDATE SET completed_at=EXCLUDED.completed_at,revision=EXCLUDED.revision,status=EXCLUDED.status,paused_ms=EXCLUDED.paused_ms,paused_at=EXCLUDED.paused_at,received_at=NOW()
           WHERE task_work_times.revision<EXCLUDED.revision AND task_work_times.completed_at IS NULL`,
-        [record.id,record.taskId,title,task?taskKind(task):'nonroutine',record.account,req.authUser.username,record.startedAt,record.completedAt,record.revision,record.status]);
+        [record.id,record.taskId,title,task?taskKind(task):'nonroutine',record.account,req.authUser.username,record.startedAt,record.completedAt,record.revision,record.status,record.pausedMs || 0,record.pausedAt || null]);
         if(task&&owner&&(!existing||existing.revision<record.revision)&&!existing?.completed_at){
           // Never let an older start/upload retry undo a completed work order.
           if(task.status!=='done'||record.status==='done'){
