@@ -13,8 +13,8 @@ export function createApp() {
   const app = express();
 
   app.disable('x-powered-by');
-  // 512 KB allows a full Access Long Text value while still bounding request size.
-  app.use(express.json({ limit: '512kb' }));
+  // The current complete maintenance dataset is about 1 MB with COBie details.
+  app.use(express.json({ limit: '2mb' }));
 
   // 派工 APP（React Native / 網頁版）跨域呼叫用
   const allowed = (process.env.CORS_ORIGIN ?? '*').trim();

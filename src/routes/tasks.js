@@ -3,6 +3,7 @@ import { Router } from 'express';
 import { withDb, withDispatchTransaction } from '../db.js';
 import { taipeiDateKey, taskStartDateKey, taskDeadlineAt, taipeiTimeIsPastDispatch } from '../taskDates.js';
 import { rotateScheduledTasks } from '../rotationDispatch.js';
+import { hydrateAssetTasks,loadAssetCatalog,persistTaskAssets } from '../taskAssets.js';
 
 export const tasksRouter = Router();
 
@@ -19,7 +20,7 @@ function withoutFormData(task) {
 
 async function readTasks(conn) {
   const rows = await conn.query('SELECT payload FROM public.work_orders ORDER BY updated_at DESC');
-  return (rows ?? []).flatMap((row) => {
+  const tasks = (rows ?? []).flatMap((row) => {
     try {
       const task = JSON.parse(String(row.payload ?? ''));
       return validTask(task) ? [withoutFormData(task)] : [];
@@ -27,9 +28,10 @@ async function readTasks(conn) {
       return [];
     }
   });
+  return hydrateAssetTasks(conn,tasks);
 }
 
-async function upsertTask(conn, task) {
+async function upsertTask(conn, task, catalog) {
   let savedTask = withoutFormData(task);
   const [existing] = await conn.query('SELECT payload FROM public.work_orders WHERE id=$1', [String(task.id)]);
   if (existing) {
@@ -62,7 +64,7 @@ async function upsertTask(conn, task) {
     error.status = 409;
     throw error;
   }
-  return savedTask;
+  return persistTaskAssets(conn,savedTask,catalog);
 }
 
 function markForToday(task) {
@@ -166,7 +168,8 @@ tasksRouter.post('/tasks/sync', async (req, res, next) => {
       return res.status(400).json({ error: 'invalid_tasks', message: '任務資料格式不正確' });
     }
     await withDispatchTransaction(async (conn) => {
-      for (const task of tasks) await upsertTask(conn, markForToday(task));
+      const catalog=await loadAssetCatalog(conn);
+      for (const task of tasks) await upsertTask(conn, markForToday(task),catalog);
       for (const id of deletedIds) await conn.query('DELETE FROM public.work_orders WHERE id = $1', [id]);
       await rotateScheduledTasks(conn, taipeiDateKey(), taipeiTimeIsPastDispatch());
     });
@@ -217,8 +220,8 @@ tasksRouter.put('/tasks/:id', async (req, res, next) => {
       return res.status(400).json({ error: 'invalid_task', message: '任務資料格式不正確' });
     }
     const dispatchedTask = withoutFormData(markForToday(task));
-    await withDb((conn) => upsertTask(conn, dispatchedTask));
+    const savedTask=await withDispatchTransaction((conn) => upsertTask(conn, dispatchedTask));
     res.set('Cache-Control', 'no-store');
-    res.json({ task: dispatchedTask });
+    res.json({ task: savedTask });
   } catch (err) { next(err); }
 });

@@ -1,5 +1,13 @@
 # 維修派工 APP 後端 API
 
+## COBie 設備與空間主檔
+
+`asset_facilities`、`asset_floors`、`asset_spaces`、`asset_categories`、`asset_models`、`assets` 保存設備及位置主檔，來源批次於 `asset_imports`，保留原始列與欄位。摩天大樓為 `p7`，外部代碼 `L126`，空間顯示名稱只使用樓層代碼。設備以獨立 UUID 識別，不要求設備名稱或 TAG 全域唯一；以大樓、來源空間、類別、名稱及 TAG 的複合來源鍵重複匯入時維持 ID。
+
+`maintenance_asset_rules` 只啟用已確認的任務對應，`work_order_assets` 支援一張工單多台設備。明確指定的 `explicit` 關聯優先於自動類別規則。工單 API 會回傳 `assetIds`、`equipment`、`floorNames`、樓層摘要 `unit`，並在工作說明附上 COBie 資料；重複同步不追加重複段落，重新排程後也會重新套用關聯。不確定的任務不自動配對。
+
+初始化結構含 `sql/asset-master.sql`。`scripts/extract-cobie.py` 唯讀擷取 Excel 為暫存 JSON；`node scripts/import-cobie-master.mjs <json> --apply` 會在單一交易匯入、回填已確認任務及建立 `test-cobie-split-ac-115070` 測試任務。程式不把來源 Excel 寫回或上傳 Git。匯入器目前只開啟冷卻水泵、冷卻水塔清洗、發電機保養、發電機檢查四項規則。
+
 Express API 使用 Supabase PostgreSQL 儲存帳號與共用工單。API 伺服器是唯一資料庫連線端；APK 不直接連 PostgreSQL，也不包含資料庫密碼。
 
 ## 啟動
