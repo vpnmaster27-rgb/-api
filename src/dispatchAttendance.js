@@ -22,3 +22,35 @@ export function applyAttendanceResult(task, present, supervisor) {
     status: 'pending', mobileStatus: 'unassigned', acceptedAt: null, completedAt: null,
     unassignedReason: 'automatic_assignee_absent' };
 }
+
+// The dispatch log is authoritative even if an older client restored a preview.
+// Recheck only today's untouched tasks; transfers and work already started stay put.
+export async function reconcileDispatchedAttendance(conn, dateKey) {
+  const rows = await conn.query(`SELECT w.id,w.payload,a.assignment
+    FROM public.work_orders w JOIN public.task_auto_assignments a ON a.work_order_id=w.id
+    WHERE a.assignment->>'date'=$1 FOR UPDATE OF w`, [dateKey]);
+  let corrected = 0;
+  for (const row of rows) {
+    let task;
+    try { task = JSON.parse(row.payload); } catch { continue; }
+    const assignment = row.assignment;
+    if (!assignment?.account || task.transferredAt || task.assignedBy || task.assignmentSource === 'manual'
+      || task.status === 'done' || task.acceptedAt || task.completedAt
+      || !['todo','unassigned',undefined,null].includes(task.mobileStatus)
+      || !['pending','progress',undefined,null].includes(task.status)) continue;
+    let next = { ...task, mobileDispatchDate: task.mobileDispatchDate || dateKey,
+      autoAssignment: { ...assignment, preview: false } };
+    if (task.assignmentSource !== 'automatic_supervisor'
+      && String(task.assignedAccount ?? task.assignedToId) === String(assignment.account)
+      && !await isPresentForDispatch(conn, assignment.account, dateKey)) {
+      next = applyAttendanceResult(next, false, await attendanceSupervisor(conn));
+      next.timeline = [...(task.timeline || []), {time:Date.now(),
+        text:`自動轉交主管：${assignment.username || task.assignedTo} 未出勤 → ${next.technicianName}（未分派）`}];
+    }
+    if (JSON.stringify(next) === JSON.stringify(task)) continue;
+    await conn.query('UPDATE public.work_orders SET payload=$1,updated_at=$2 WHERE id=$3',
+      [JSON.stringify(next),Date.now(),row.id]);
+    corrected++;
+  }
+  return corrected;
+}

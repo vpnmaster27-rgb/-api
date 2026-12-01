@@ -33,6 +33,7 @@ test('daily uniqueness is preferred, strict per-task round takes precedence', ()
 function fakeDatabase() {
   const tasks=new Map(), states=new Map(), logs=new Map();
   return {tasks,states,logs,people:structuredClone(people),async query(sql,v=[]) {
+    if(sql.includes('JOIN public.task_auto_assignments')) return [...tasks].filter(([id])=>logs.get(id)?.date===v[0]).map(([id,task])=>({id,payload:JSON.stringify(task),assignment:structuredClone(logs.get(id))}));
     if(sql.startsWith('SELECT is_present'))return this.people.filter(p=>Number(p.account)===Number(v[0])).map(p=>({is_present:p.is_present!==false}));
     if(sql.includes('WHERE supervisor=true'))return [{id:99,account:115070,username:'主管'}];
     if(sql.startsWith('SELECT id, account'))return structuredClone(this.people);
