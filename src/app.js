@@ -6,6 +6,7 @@ import { authRouter } from './routes/auth.js';
 import { usersRouter } from './routes/users.js';
 import { systemRouter } from './routes/system.js';
 import { tasksRouter } from './routes/tasks.js';
+import { repairsRouter } from './routes/repairs.js';
 import { workTimingRouter } from './routes/workTiming.js';
 import { healthCheck } from './db.js';
 
@@ -51,6 +52,7 @@ export function createApp() {
   app.use('/api', systemRouter);
   app.use('/api', usersRouter);
   app.use('/api', tasksRouter);
+  app.use('/api', repairsRouter);
   app.use('/api', workTimingRouter);
 
   app.use(

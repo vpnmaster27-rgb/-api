@@ -1,0 +1,81 @@
+import { Router } from 'express';
+import { withDb, withDispatchTransaction } from '../db.js';
+import { requireSession } from '../authSessions.js';
+import { ownsRepair, repairStatus, repairError, checkRepairWrite, changeRepairStatus, transferRepair } from '../repairTasks.js';
+
+export const repairsRouter = Router();
+repairsRouter.use('/repairs', requireSession);
+const taskFrom = row => ({ ...row.payload, revision: row.revision });
+const run = work => async (req, res, next) => { try { await work(req, res); } catch (error) { if (error.status) res.status(error.status).json({ message: error.message }); else next(error); } };
+const categories = ['空調類', '機電類', '消防類', '衛生設備類', '土木類', '公共事務類', '其他類'];
+async function targetPerson(conn, account) {
+  if (account == null || !Number.isSafeInteger(Number(account))) repairError(400, '請選擇有效的處理人');
+  const [person] = await conn.query('SELECT account, username FROM public.users WHERE account=$1', [Number(account)]);
+  if (!person) repairError(400, '找不到指定處理人');
+  return person;
+}
+async function insertRepair(conn, body, user, legacy = false) {
+  if (!body || !/^repair-[\w-]{1,90}$/.test(body.id || '')) repairError(400, '案件識別碼不正確');
+  const [existing] = await conn.query('SELECT payload,revision FROM public.repair_tasks WHERE id=$1', [body.id]);
+  // Old local snapshots may only import once, never overwrite a transferred task.
+  if (existing) return taskFrom(existing);
+  for (const key of ['title', 'date', 'category', 'item', 'description']) if (typeof body[key] !== 'string' || !body[key].trim()) repairError(400, '必填欄位尚未填寫完整');
+  if (!categories.includes(body.category) || body.title.length > 300 || body.description.length > 20000) repairError(400, '案件內容格式不正確');
+  if (!user.supervisor && String(body.assignedToId) !== String(user.account)) repairError(403, '一般帳號新增案件只能指派自己');
+  const person = await targetPerson(conn, body.assignedToId);
+  const importedStatus = legacy ? repairStatus(body) : 'todo';
+  const status = ['todo','parts','done'].includes(importedStatus) ? importedStatus : 'waiting_upload';
+  const task = { id: body.id, title: body.title.trim(), date: body.date.trim(), category: body.category,
+    item: body.item.trim(), description: body.description.trim(), notes: String(body.notes || '').slice(0,20000),
+    photo: typeof body.photo === 'string' ? body.photo : '', building: String(body.building || ''),
+    assignedToId: Number(person.account), assignedTo: person.username, assignedBy: user.username,
+    createdByAccount: Number(user.account), status, mobileStatus: status,
+    acceptedAt: legacy && Number(body.acceptedAt) > 0 ? Number(body.acceptedAt) : null,
+    completedAt: status === 'done' ? (Number(body.completedAt) || Date.now()) : null,
+    pausedMs: legacy ? Math.max(0, Number(body.pausedMs) || 0) : 0,
+    pausedAt: status === 'parts' ? (Number(body.pausedAt) || Date.now()) : null };
+  const [saved] = await conn.query('INSERT INTO public.repair_tasks(id,payload,revision,updated_at) VALUES($1,$2,1,$3) ON CONFLICT(id) DO NOTHING RETURNING payload,revision', [task.id,JSON.stringify(task),Date.now()]);
+  if (saved) return taskFrom(saved);
+  const [current] = await conn.query('SELECT payload,revision FROM public.repair_tasks WHERE id=$1',[task.id]);
+  return taskFrom(current);
+}
+repairsRouter.get('/repairs', run(async (req,res) => {
+  const rows = await withDb(c => c.query('SELECT payload,revision FROM public.repair_tasks WHERE $1::boolean OR payload->>\'assignedToId\'=$2 ORDER BY updated_at DESC', [req.authUser.supervisor === true, String(req.authUser.account)]));
+  res.set('Cache-Control','no-store').json({ tasks: rows.map(taskFrom) });
+}));
+repairsRouter.post('/repairs', run(async (req,res) => {
+  const task = await withDispatchTransaction(c => insertRepair(c,req.body,req.authUser));
+  if (!ownsRepair(task,req.authUser) && !req.authUser.supervisor) repairError(409,'案件已轉移，請重新整理');
+  res.status(201).json({ task });
+}));
+repairsRouter.post('/repairs/import', run(async (req,res) => {
+  const task = await withDispatchTransaction(c => insertRepair(c,req.body,req.authUser,true));
+  // Import acknowledgement contains no task belonging to another account.
+  res.json({ imported: true, task: ownsRepair(task,req.authUser) || req.authUser.supervisor ? task : null });
+}));
+async function mutate(req, transfer) {
+  return withDispatchTransaction(async conn => {
+    const [row] = await conn.query('SELECT payload,revision FROM public.repair_tasks WHERE id=$1 FOR UPDATE',[req.params.id]);
+    if (!row) repairError(404,'找不到此叫修案件');
+    const previous = taskFrom(row);
+    checkRepairWrite(previous, req.authUser, req.body?.revision);
+    const now = Date.now();
+    const next = transfer
+      ? transferRepair(previous,await targetPerson(conn,req.body?.account),req.authUser,now)
+      : changeRepairStatus(previous,req.body?.status,now);
+    next.revision = previous.revision + 1;
+    // Keep timing in the existing reports without counting a handoff as completion.
+    if (previous.acceptedAt || next.acceptedAt) {
+      const timing = transfer ? previous : next;
+      const pausedMs = (Number(timing.pausedMs) || 0) + (transfer && timing.pausedAt ? Math.max(0,now-timing.pausedAt) : 0);
+      const id = timing.timingId || `repair-server-${previous.id}-${previous.assignedToId}-${previous.acceptedAt}`;
+      await conn.query(`INSERT INTO public.task_work_times(id,task_id,task_title,task_kind,account,employee_name,started_at,completed_at,revision,status,paused_ms,paused_at)
+        VALUES($1,$2,$3,'nonroutine',$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT(id) DO UPDATE SET started_at=EXCLUDED.started_at,completed_at=EXCLUDED.completed_at,revision=EXCLUDED.revision,status=EXCLUDED.status,paused_ms=EXCLUDED.paused_ms,paused_at=EXCLUDED.paused_at,received_at=NOW()`,
+        [id,previous.id,previous.title,previous.assignedToId,previous.assignedTo,Number(timing.acceptedAt), transfer ? now : next.completedAt,next.revision,transfer ? 'transferred' : repairStatus(next),pausedMs,transfer ? null : next.pausedAt || null]);
+    }
+    await conn.query('UPDATE public.repair_tasks SET payload=$1,revision=$2,updated_at=$3 WHERE id=$4',[JSON.stringify(next),next.revision,now,next.id]);
+    return next;
+  });
+}
+repairsRouter.post('/repairs/:id/status', run(async(req,res) => res.json({task:await mutate(req,false)})));
+repairsRouter.post('/repairs/:id/transfer', run(async(req,res) => res.json({task:await mutate(req,true)})));
