@@ -30,4 +30,12 @@ test('reports only handlers, keep incomplete handlers, and separate same-name re
   assert.equal(groups.find(g=>g.kind==='routine').employees.length,0);
 });
 
+test('reports creation dates for App repair payloads and legacy timestamp IDs',()=>{
+  const groups=summarizeTiming([{id:'repair-uuid',title:'叫修',date:'2026-12-01'}],[],[
+    {task_id:'emergency-1796024353398',task_kind:'nonroutine',task_title:'通報',account:1,employee_name:'A',started_at:1796024353400,completed_at:null,status:'uploaded'},
+  ]);
+  assert.equal(groups.find(g=>g.taskId==='repair-uuid').createdAt,'2026-12-01');
+  assert.equal(groups.find(g=>g.taskId==='emergency-1796024353398').createdAt,1796024353398);
+});
+
 

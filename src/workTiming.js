@@ -18,7 +18,8 @@ export function summarizeTiming(catalog, people, records) {
   const groups=new Map();
   const tasks=new Map(catalog.filter(task=>task.id!=null).map(task=>[String(task.id),task]));
   const groupKey=(kind,title,id)=>JSON.stringify(kind==='routine'?[kind,title]:[kind,id||title]);
-  const makeGroup=(kind,title,task)=>({kind,title,taskId:kind==='nonroutine'?task?.id:null,createdAt:kind==='nonroutine'?task?.createdAt??null:null,employees:[]});
+  const creationDate=task=>task?.createdAt??task?.date??(/^(?:repair|emergency)-(\d{13})$/.exec(String(task?.id))?.[1] ? Number(String(task.id).split('-')[1]) : null);
+  const makeGroup=(kind,title,task)=>({kind,title,taskId:kind==='nonroutine'?task?.id:null,createdAt:kind==='nonroutine'?creationDate(task):null,employees:[]});
   for(const task of catalog) {
     if (!task.title) continue;
     const kind=taskKind(task),key=groupKey(kind,task.title,task.id);
