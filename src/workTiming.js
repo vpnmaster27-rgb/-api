@@ -16,22 +16,32 @@ export function validateTiming(record) {
 
 export function summarizeTiming(catalog, people, records) {
   const groups=new Map();
+  const tasks=new Map(catalog.filter(task=>task.id!=null).map(task=>[String(task.id),task]));
+  const groupKey=(kind,title,id)=>JSON.stringify(kind==='routine'?[kind,title]:[kind,id||title]);
+  const makeGroup=(kind,title,task)=>({kind,title,taskId:kind==='nonroutine'?task?.id:null,createdAt:kind==='nonroutine'?task?.createdAt??null:null,employees:[]});
   for(const task of catalog) {
     if (!task.title) continue;
-    const kind=taskKind(task),key=JSON.stringify([kind,task.title]);
-    groups.set(key,{kind,title:task.title,employees:people.map(person=>({account:Number(person.account),name:person.username,count:0,totalMs:0,averageMinutes:null}))});
+    const kind=taskKind(task),key=groupKey(kind,task.title,task.id);
+    groups.set(key,makeGroup(kind,task.title,task));
   }
   for(const row of records) {
-    const key=JSON.stringify([row.task_kind,row.task_title]);
-    if(!groups.has(key))groups.set(key,{kind:row.task_kind,title:row.task_title,employees:people.map(p=>({account:Number(p.account),name:p.username,count:0,totalMs:0,averageMinutes:null}))});
+    const task=tasks.get(String(row.task_id));
+    const kind=task?taskKind(task):row.task_kind,title=task?.title||row.task_title;
+    const key=groupKey(kind,title,row.task_id);
+    if(!groups.has(key))groups.set(key,makeGroup(kind,title,task||{id:row.task_id}));
     const group=groups.get(key);
+    // A roster entry or assignment alone does not establish that someone handled a task.
+    if(row.started_at==null||!Number.isFinite(Number(row.started_at))||Number(row.started_at)<=0)continue;
     let employee=group.employees.find(p=>p.account===Number(row.account));
-    if(!employee){employee={account:Number(row.account),name:row.employee_name,count:0,totalMs:0,averageMinutes:null};group.employees.push(employee);}
+    if(!employee){employee={account:Number(row.account),name:people.find(person=>Number(person.account)===Number(row.account))?.username||row.employee_name,count:0,totalMs:0,averageMinutes:null};group.employees.push(employee);}
     if(row.started_at==null||row.completed_at==null||row.status!=='done')continue;
     const duration=Number(row.completed_at)-Number(row.started_at)-Number(row.paused_ms || 0);
     if(!Number.isFinite(duration)||duration<0)continue;
     employee.count++;employee.totalMs+=duration;
   }
-  for(const group of groups.values())for(const e of group.employees)if(e.count)e.averageMinutes=Math.ceil(e.totalMs/e.count/60000);
+  for(const group of groups.values()){
+    group.employees.sort((a,b)=>a.account-b.account);
+    for(const e of group.employees)if(e.count)e.averageMinutes=Math.ceil(e.totalMs/e.count/60000);
+  }
   return [...groups.values()].sort((a,b)=>a.title.localeCompare(b.title,'zh-Hant'));
 }
