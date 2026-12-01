@@ -1,10 +1,11 @@
 import { withDispatchTransaction } from './db.js';
 import { rotateScheduledTasks } from './rotationDispatch.js';
-import { reconcileDispatchedAttendance } from './dispatchAttendance.js';
+import { reconcileDispatchedAttendance, returnAttendanceTasks } from './dispatchAttendance.js';
 import { nextDailyDispatchAt, taipeiDateKey, taskStartDateKey, taipeiTimeIsPastDispatch } from './taskDates.js';
 
 export async function dispatchTasksForDate(dateKey = taipeiDateKey()) {
   return withDispatchTransaction(async (conn) => {
+    await returnAttendanceTasks(conn, dateKey);
     await rotateScheduledTasks(conn, dateKey, true);
     await reconcileDispatchedAttendance(conn, dateKey);
     const rows = await conn.query('SELECT id, payload FROM public.work_orders');

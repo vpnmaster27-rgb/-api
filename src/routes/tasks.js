@@ -40,7 +40,7 @@ async function upsertTask(conn, task, catalog) {
       savedTask.autoAssignment = previous.autoAssignment;
       // A stale employee snapshot must not turn a supervisor's unassigned task
       // back into a todo (or accept it on behalf of its former owner).
-      if (previous.assignmentSource === 'automatic_supervisor'
+      if (['automatic_supervisor','automatic_return'].includes(previous.assignmentSource)
         && String(task.assignedAccount ?? task.assignedToId) !== String(previous.assignedAccount ?? previous.assignedToId)) {
         for (const key of ['status','mobileStatus','acceptedAt','completedAt','companions']) {
           if (previous[key] === undefined) delete savedTask[key];
@@ -50,7 +50,7 @@ async function upsertTask(conn, task, catalog) {
       // Neither a stale plan nor an ordinary status update can rewrite who
       // received an actual automatic dispatch. Manual transfers use their endpoint.
       if (previous.mobileDispatchDate || previous.transferredAt || previous.assignedBy) {
-        for (const key of ['technicianId','technicianName','assignedTo','assignedToId','assignedAccount','assignedBy','mobileDispatchDate','assignmentSource','assignedSupervisor','unassignedReason']) {
+        for (const key of ['technicianId','technicianName','assignedTo','assignedToId','assignedAccount','assignedBy','mobileDispatchDate','assignmentSource','assignedSupervisor','unassignedReason','attendanceReturnedAt','attendanceReturnDate']) {
           if (previous[key] !== undefined) savedTask[key] = previous[key];
         }
       }

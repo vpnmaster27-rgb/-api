@@ -54,3 +54,35 @@ export async function reconcileDispatchedAttendance(conn, dateKey) {
   }
   return corrected;
 }
+
+// Run during daily dispatch only. Keep checking older unattended absence tasks
+// until their original automatic recipient returns to work.
+export async function returnAttendanceTasks(conn, dateKey) {
+  const rows = await conn.query(`SELECT w.id,w.payload,a.assignment
+    FROM public.work_orders w JOIN public.task_auto_assignments a ON a.work_order_id=w.id
+    WHERE a.assignment->>'date'<$1
+      AND w.payload::jsonb->>'assignmentSource'='automatic_supervisor'
+    FOR UPDATE OF w`, [dateKey]);
+  let returned = 0;
+  for (const row of rows) {
+    let task;
+    try { task = JSON.parse(row.payload); } catch { continue; }
+    if (!row.assignment?.account || task.assignmentSource !== 'automatic_supervisor'
+      || task.unassignedReason !== 'automatic_assignee_absent'
+      || task.transferredAt || task.assignedBy || task.acceptedAt || task.completedAt
+      || task.status !== 'pending' || task.mobileStatus !== 'unassigned') continue;
+    const [person] = await conn.query('SELECT id, account, username, is_present FROM public.users WHERE account=$1', [row.assignment.account]);
+    if (person?.is_present !== true) continue;
+    const time = Date.now();
+    const next = { ...task, technicianId:Number(person.id),technicianName:person.username,
+      assignedTo:person.username,assignedToId:Number(person.account),assignedAccount:Number(person.account),
+      assignedSupervisor:false,assignmentSource:'automatic_return',unassignedReason:null,
+      status:'pending',mobileStatus:'todo',acceptedAt:null,completedAt:null,
+      attendanceReturnedAt:time,attendanceReturnDate:dateKey,
+      timeline:[...(task.timeline || []),{time,text:`出勤恢復自動轉回：${task.assignedTo || task.technicianName} → ${person.username}（待接取）`}] };
+    await conn.query('UPDATE public.work_orders SET payload=$1,updated_at=$2 WHERE id=$3',
+      [JSON.stringify(next),time,row.id]);
+    returned++;
+  }
+  return returned;
+}
