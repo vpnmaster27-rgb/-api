@@ -3,6 +3,9 @@ node_modules/
 
 # 環境變數（含敏感設定，勿提交）
 .env
+.env.*
+!.env.example
+deployment-result.private.json
 
 # 資料庫與日誌
 data/*.accdb

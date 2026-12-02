@@ -1,24 +1,20 @@
 {
-  "name": "dispatch-backend",
+  "name": "partner-emergency-api",
   "version": "1.0.0",
   "private": true,
-  "description": "維修派工 APP 後端 API（Express + Supabase PostgreSQL）",
+  "description": "Authenticated partner emergency-event intake API",
   "type": "module",
-  "main": "src/server.js",
+  "main": "server.js",
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "scripts": {
-    "start": "node src/server.js",
-    "dev": "node --watch src/server.js",
-    "db:init": "node scripts/init-db.mjs",
-    "user:add": "node scripts/add-user.mjs"
+    "start": "node server.js",
+    "test": "node --test test/emergency-api.test.js"
   },
   "dependencies": {
-    "cors": "^2.8.5",
-    "dotenv": "^17.2.3",
-    "express": "^5.1.0",
-    "express-rate-limit": "^8.1.0",
-    "pg": "^8.23.1"
+    "express": "5.3.0",
+    "@supabase/supabase-js": "2.120.0",
+    "dotenv": "17.4.2"
   }
 }
