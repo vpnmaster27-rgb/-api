@@ -7,8 +7,8 @@ import { createClient } from '@supabase/supabase-js';
 export async function triggerAutoDispatch(task) {
   // Database initialization atomically persists the supervisor queue at insertion.
   // No in-memory dispatch job can be lost between accepting the event and queuing it.
-  if(task.status!=='UNASSIGNED'||!task.payload?.externalEventId)throw new Error('Supervisor dispatch initialization missing');
-  console.info('[auto-dispatch] supervisor queue ready', { task_id: task.id });
+  if(task.status!=='OPEN'||!task.payload?.externalEventId)throw new Error('Shared emergency queue initialization missing');
+  console.info('[auto-dispatch] shared emergency queue ready', { task_id: task.id });
 }
 
 function authorized(header, apiKey) {

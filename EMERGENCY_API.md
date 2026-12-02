@@ -44,14 +44,16 @@ Image URLs are saved as supplied; this service does not download or host images.
 
 `GET /health` returns `200` and `{ "status": "ok" }`.
 
-The database insertion trigger now creates the supervisor's `UNASSIGNED` queue
-entry in the same transaction as accepting the event. The dispatch API exposes
-authenticated `/api/emergencies` routes for staff assignment and processing.
+The database insertion trigger now creates an `OPEN` emergency-module task in
+the same transaction as accepting the event. Every authenticated employee can
+see and claim unowned tasks. Supervisors can additionally assign tasks to present
+staff. The dispatch API exposes authenticated `/api/emergencies` list, claim,
+assignment, and status routes; a row lock prevents two employees claiming one task.
 The asynchronous `triggerAutoDispatch(task)` verifies this initialization and logs
 the created UUID. Restarting this intake service cannot lose a queued task.
 The added schema and backfill live on the main backend branch in
-`sql/external-emergency-dispatch.sql`. Apply that migration when recreating this
-setup in another database.
+`sql/external-emergency-dispatch.sql` and `sql/emergency-shared-claim.sql`. Apply
+both migrations when recreating this setup in another database.
 
 The database enforces event uniqueness and severity. RLS is enabled and public
 client access is revoked. The Express server uses the server-side key.
