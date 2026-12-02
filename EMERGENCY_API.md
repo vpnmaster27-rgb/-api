@@ -44,11 +44,14 @@ Image URLs are saved as supplied; this service does not download or host images.
 
 `GET /health` returns `200` and `{ "status": "ok" }`.
 
-`triggerAutoDispatch(task)` is currently a placeholder that logs the created UUID.
-It runs after insertion without delaying the response. The row remains
-`DISPATCHING`; no real staff assignment is performed. A durable dispatcher/retry
-worker can later consume these persisted rows rather than relying on an in-memory
-callback for business-critical delivery.
+The database insertion trigger now creates the supervisor's `UNASSIGNED` queue
+entry in the same transaction as accepting the event. The dispatch API exposes
+authenticated `/api/emergencies` routes for staff assignment and processing.
+The asynchronous `triggerAutoDispatch(task)` verifies this initialization and logs
+the created UUID. Restarting this intake service cannot lose a queued task.
+The added schema and backfill live on the main backend branch in
+`sql/external-emergency-dispatch.sql`. Apply that migration when recreating this
+setup in another database.
 
 The database enforces event uniqueness and severity. RLS is enabled and public
 client access is revoked. The Express server uses the server-side key.

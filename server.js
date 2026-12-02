@@ -5,8 +5,10 @@ import { pathToFileURL } from 'node:url';
 import { createClient } from '@supabase/supabase-js';
 
 export async function triggerAutoDispatch(task) {
-  // Replace this placeholder when real dispatch rules are approved.
-  console.info('[auto-dispatch] reserved', { task_id: task.id });
+  // Database initialization atomically persists the supervisor queue at insertion.
+  // No in-memory dispatch job can be lost between accepting the event and queuing it.
+  if(task.status!=='UNASSIGNED'||!task.payload?.externalEventId)throw new Error('Supervisor dispatch initialization missing');
+  console.info('[auto-dispatch] supervisor queue ready', { task_id: task.id });
 }
 
 function authorized(header, apiKey) {
