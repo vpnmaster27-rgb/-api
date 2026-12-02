@@ -14,21 +14,29 @@ const uuid=id=>{
 };
 emergenciesRouter.get('/emergencies',run(async(req,res)=>{
   const rows=await withDb(c=>c.query(`SELECT payload,revision FROM public.emergency_tasks
-    WHERE $1::boolean OR payload->>'assignedToId'=$2 ORDER BY updated_at DESC,id`,[req.authUser.supervisor===true,String(req.authUser.account)]));
+    WHERE $1::boolean OR payload->>'assignedToId'=$2
+      OR ((payload->>'assignedToId') IS NULL AND status IN ('OPEN','UNASSIGNED'))
+    ORDER BY updated_at DESC,id`,[req.authUser.supervisor===true,String(req.authUser.account)]));
   res.set('Cache-Control','no-store').json({tasks:rows.map(taskFrom)});
 }));
 
-async function mutate(req,transfer){
+async function mutate(req,transfer,claim=false){
   const id=uuid(req.params.id);
   return withDispatchTransaction(async conn=>{
     const [row]=await conn.query('SELECT payload,revision FROM public.emergency_tasks WHERE id=$1 FOR UPDATE',[id]);
     if(!row)repairError(404,'找不到此緊急異常案件');
     const previous=taskFrom(row),user=req.authUser;
-    if(!(ownsRepair(previous,user)||(transfer&&user.supervisor)))repairError(403,'此案件不屬於目前帳號，或沒有分派權限');
+    if(claim){
+      if(previous.assignedToId!=null||!['todo','unassigned'].includes(repairStatus(previous)))repairError(409,'案件已被接取或指派，請重新整理');
+    }else if(!(ownsRepair(previous,user)||(transfer&&user.supervisor)))repairError(403,'此案件不屬於目前帳號，或沒有分派權限');
+    if(transfer&&!user.supervisor)repairError(403,'只有主管可指派緊急異常案件');
     if(Number(req.body?.revision)!==previous.revision)repairError(409,'案件已更新，請重新整理');
     if(repairStatus(previous)==='done')repairError(409,'已完成案件不能再次變更');
     const now=Date.now();let next;
-    if(transfer){
+    if(claim){
+      next=changeRepairStatus({...previous,status:'todo',mobileStatus:'todo',assignedToId:Number(user.account),assignedTo:user.username,
+        assignedBy:user.username,assignmentSource:'self_claim'},'waiting_upload',now);
+    }else if(transfer){
       if(repairStatus(previous)==='unassigned'&&!user.supervisor)repairError(403,'只有主管可分派');
       const account=Number(req.body?.account);
       if(!Number.isSafeInteger(account))repairError(400,'請選擇有效的處理人');
@@ -45,7 +53,7 @@ async function mutate(req,transfer){
     next.revision=previous.revision+1;
     next.timeline=[...(previous.timeline||[]),{time:now,text:transfer?
       `任務轉移：${previous.assignedTo||'主管未分派'} → ${next.assignedTo}（操作人：${user.username}）`:
-      `${user.username}：${({'waiting_upload':'接取／處理中',parts:'待料',done:'標記完成'})[repairStatus(next)]||repairStatus(next)}`}];
+      `${user.username}：${claim?'自行接取':({'waiting_upload':'接取／處理中',parts:'待料',done:'標記完成'})[repairStatus(next)]||repairStatus(next)}`}];
     if(previous.acceptedAt||next.acceptedAt){
       const timing=transfer?previous:next;
       const paused=Number(timing.pausedMs||0)+(transfer&&timing.pausedAt?Math.max(0,now-timing.pausedAt):0);
@@ -53,7 +61,7 @@ async function mutate(req,transfer){
       await conn.query(`INSERT INTO public.task_work_times(id,task_id,task_title,task_kind,account,employee_name,started_at,completed_at,revision,status,paused_ms,paused_at)
         VALUES($1,$2,$3,'nonroutine',$4,$5,$6,$7,$8,$9,$10,$11)
         ON CONFLICT(id) DO UPDATE SET completed_at=EXCLUDED.completed_at,revision=EXCLUDED.revision,status=EXCLUDED.status,paused_ms=EXCLUDED.paused_ms,paused_at=EXCLUDED.paused_at,received_at=now()`,
-      [timingId,previous.id,previous.title,previous.assignedToId,previous.assignedTo,Number(timing.acceptedAt),transfer?now:next.completedAt,next.revision,transfer?'transferred':repairStatus(next),paused,transfer?null:next.pausedAt||null]);
+      [timingId,previous.id,previous.title,timing.assignedToId,timing.assignedTo,Number(timing.acceptedAt),transfer?now:next.completedAt,next.revision,transfer?'transferred':repairStatus(next),paused,transfer?null:next.pausedAt||null]);
     }
     const status=({unassigned:'UNASSIGNED',todo:'ASSIGNED',waiting_upload:'IN_PROGRESS',uploaded:'IN_PROGRESS',parts:'PARTS',done:'DONE'})[repairStatus(next)];
     await conn.query('UPDATE public.emergency_tasks SET payload=$1,revision=$2,updated_at=$3,status=$4 WHERE id=$5',[JSON.stringify(next),next.revision,now,status,id]);
@@ -62,3 +70,4 @@ async function mutate(req,transfer){
 }
 emergenciesRouter.post('/emergencies/:id/transfer',run(async(req,res)=>res.json({task:await mutate(req,true)})));
 emergenciesRouter.post('/emergencies/:id/status',run(async(req,res)=>res.json({task:await mutate(req,false)})));
+emergenciesRouter.post('/emergencies/:id/claim',run(async(req,res)=>res.json({task:await mutate(req,false,true)})));

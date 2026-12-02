@@ -31,12 +31,12 @@ export async function runPushCycle() {
     }
     const emergencies=await conn.query('SELECT payload FROM public.emergency_tasks');
     for(const row of emergencies){
-      const task=row.payload,sig=signature(task);
+      const task=row.payload,available=task.assignedToId==null&&['todo','unassigned'].includes(task.mobileStatus),sig=signature(task)+'|'+(available?'shared':'assigned');
       if(state.get(task.id)===sig)continue;
       await conn.query('INSERT INTO public.app_notification_state(task_id,signature) VALUES($1,$2) ON CONFLICT(task_id) DO UPDATE SET signature=EXCLUDED.signature',[task.id,sig]);
       if(task.status==='done')continue;
-      const recipients=task.mobileStatus==='unassigned'?users.filter(user=>user.supervisor):users.filter(user=>String(user.account)===String(task.assignedToId));
-      for(const person of recipients)await queueUserNotification(conn,person.id,'緊急異常任務通知',task.mobileStatus==='unassigned'?`新的外部異常待分派：${task.title}`:`${person.username}，您有新的緊急異常任務：${task.title}`,task.id);
+      const recipients=available?users:users.filter(user=>String(user.account)===String(task.assignedToId));
+      for(const person of recipients)await queueUserNotification(conn,person.id,'緊急異常任務通知',available?`新的外部異常可接取：${task.title}`:`${person.username}，您有新的緊急異常任務：${task.title}`,task.id);
     }
     const deliveries = await conn.query(`SELECT p.*,n.user_id,n.title,n.body,n.task_id,d.last_user_id,d.enabled,d.push_token AS current_token
       FROM public.app_push_deliveries p JOIN public.app_notifications n ON n.id=p.notification_id
