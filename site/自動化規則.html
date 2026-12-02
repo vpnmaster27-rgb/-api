@@ -1,0 +1,530 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>116年度｜每日保養自動排程</title>
+  <style>
+    :root{--navy:#123b62;--blue:#e8f2ff;--line:#d7e1ea;--ink:#16263a;--muted:#617287;--green:#16815e;--green-bg:#e5f7f0;--red:#c43737;--red-bg:#fff0ef;--amber:#b87008;--amber-bg:#fff7df;--yellow:#fff3bd;--shadow:0 10px 30px rgba(19,59,98,.09)}
+    *{box-sizing:border-box}body{margin:0;background:#f4f7fb;color:var(--ink);font-family:"Microsoft JhengHei","Noto Sans TC",Arial,sans-serif}.top{background:linear-gradient(120deg,#103a61,#1d668c);color:white;padding:26px max(24px,calc((100% - 1480px)/2));}.title{display:flex;align-items:center;gap:14px}.title-mark{display:grid;place-items:center;width:46px;height:46px;border:1px solid rgba(255,255,255,.55);border-radius:13px;font-size:25px}.top h1{font-size:27px;margin:0 0 5px}.top p{margin:0;opacity:.88;font-size:14px}.version-stamp{display:inline-block;margin-top:8px!important;padding:3px 8px;border:1px solid rgba(255,255,255,.58);border-radius:6px;font-size:12px!important;opacity:1!important}.wrap{max-width:1480px;margin:auto;padding:22px}.panel{background:#fff;border:1px solid var(--line);border-radius:15px;padding:19px;margin-bottom:16px;box-shadow:var(--shadow)}.controls{display:flex;gap:18px;align-items:end;flex-wrap:wrap}.field{display:grid;gap:6px;font-weight:800;font-size:14px}.field span{font-weight:400;color:var(--muted);font-size:12px}.field input{width:155px;padding:10px 11px;border:1px solid #aab9c8;border-radius:8px;background:var(--yellow);font-size:18px;color:var(--ink)}button{border:0;border-radius:9px;padding:12px 19px;font-weight:800;font-size:15px;cursor:pointer;background:var(--navy);color:#fff;box-shadow:0 3px 8px rgba(18,59,98,.18)}button:hover{background:#0b2c4a}button:focus,input:focus{outline:3px solid #99d4f8;outline-offset:2px}.hint{max-width:560px;color:var(--muted);font-size:13px;line-height:1.6}.hint b{color:var(--ink)}.stats{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px}.stat{border:1px solid var(--line);background:#fbfdff;border-radius:10px;padding:9px 13px;font-size:13px;min-width:160px}.stat strong{display:block;font-size:21px;color:var(--navy);margin-top:3px}.stat.red strong{color:var(--red)}.stat.green strong{color:var(--green)}h2{font-size:19px;margin:0 0 5px;color:var(--navy)}.sub{margin:0 0 14px;color:var(--muted);font-size:13px;line-height:1.6}.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:13px;color:var(--muted);margin-bottom:13px}.legend i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:5px}.dot-ok{background:var(--green)}.dot-warn{background:var(--red)}.dot-fixed{background:var(--amber)}.month-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:15px}.month{border:1px solid var(--line);border-radius:13px;overflow:hidden;background:#fff}.month-head{padding:13px 14px;background:#eff6fc;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;gap:8px;align-items:center}.month-head b{font-size:18px;color:var(--navy)}.month-head span{font-size:12px;color:var(--muted)}.week{padding:12px;border-bottom:1px dashed var(--line)}.week:last-child{border-bottom:0}.week-title{font-weight:800;font-size:13px;margin:0 0 8px;color:#315574;display:flex;justify-content:space-between}.week-title small{font-weight:400;color:var(--muted)}.days{display:grid;gap:7px}.day{border:1px solid #dbe6ef;border-radius:9px;overflow:hidden;background:#fff}.day-head{display:flex;justify-content:space-between;align-items:center;padding:7px 9px;background:#fbfdff;border-bottom:1px solid #edf2f6;font-size:12px;font-weight:800}.load{font-weight:800;color:var(--green)}.load.high{color:var(--amber)}.load.over{color:var(--red)}.tasks{padding:6px 8px;display:grid;gap:4px}.task{display:flex;gap:6px;align-items:flex-start;font-size:12px;line-height:1.35}.task .point{margin-top:4px;flex:0 0 7px;width:7px;height:7px;background:var(--green);border-radius:50%}.task.daily .point{background:#4384be}.task .text{flex:1}.task .meta{color:var(--muted);font-size:11px;white-space:nowrap}.empty-day{color:#94a3b8;font-size:12px;padding:2px 0}.empty-week{font-size:12px;color:#a21c1c;background:var(--red-bg);padding:8px;border-radius:8px;line-height:1.5}.unassigned{border-left:5px solid var(--red);background:var(--red-bg);padding:14px 15px;border-radius:8px;margin-top:14px}.unassigned h3{color:#971e25;margin:0 0 7px;font-size:16px}.unassigned ul{margin:0;padding-left:21px;font-size:13px;line-height:1.75}.hidden{display:none}.master{overflow:auto;border:1px solid var(--line);border-radius:10px;max-height:440px}table{border-collapse:collapse;width:100%;min-width:800px;font-size:13px}th,td{border-bottom:1px solid #e5edf3;padding:8px 9px;text-align:left;vertical-align:top}th{position:sticky;top:0;background:#204f77;color:#fff;font-weight:800}td:nth-child(4),td:nth-child(5){text-align:center;white-space:nowrap}.cycle{font-weight:800}.cycle-日{color:#155da1}.cycle-週{color:#6b4d00}.cycle-月{color:#08745a}.cycle-季{color:#8c3b91}.cycle-半年,.cycle-年{color:#a54215}.foot{color:var(--muted);font-size:12px;line-height:1.65}.flash{animation:flash .85s ease-out}@keyframes flash{0%{box-shadow:0 0 0 5px #8fd3ff}100%{box-shadow:var(--shadow)}}@media(max-width:1050px){.month-grid{grid-template-columns:1fr}}@media(max-width:650px){.top{padding:20px}.top h1{font-size:21px}.wrap{padding:12px}.panel{padding:14px}.month-grid{grid-template-columns:1fr}.field input{width:100%}.field{width:100%}}
+    .matrix-card{border:1px solid var(--line);border-radius:12px;overflow:hidden;margin:12px 0 18px}.matrix-title{margin:0;padding:11px 13px;background:#eff6fc;color:var(--navy);font-size:17px}.matrix-scroll{overflow:auto;border:1px solid var(--line);border-radius:0 0 10px 10px;max-height:540px}.dot-matrix{border-collapse:collapse;width:max-content;min-width:100%;font-size:12px;table-layout:fixed}.dot-matrix col.item-no{width:54px}.dot-matrix col.cycle-col{width:48px}.dot-matrix col.item-col{width:220px}.dot-matrix col.date-col{width:52px}.dot-matrix th{position:sticky;top:0;text-align:center;padding:8px 7px;white-space:nowrap}.dot-matrix th:nth-child(1),.dot-matrix td:nth-child(1){position:sticky;left:0;z-index:2;min-width:54px;width:54px}.dot-matrix th:nth-child(2),.dot-matrix td:nth-child(2){position:sticky;left:54px;z-index:2;min-width:48px;width:48px}.dot-matrix th:nth-child(3),.dot-matrix td:nth-child(3){position:sticky;left:102px;z-index:2;min-width:220px;text-align:left}.dot-matrix thead th:nth-child(-n+3){z-index:4}.dot-matrix td:nth-child(-n+3){background:#fff}.dot-matrix td:nth-child(1),.dot-matrix td:nth-child(2){text-align:center;font-weight:700}.dot-matrix td{border:1px solid #e2eaf0;text-align:center;padding:6px;vertical-align:middle;min-width:39px}.dot-matrix .dot-cell{height:31px}.dot-matrix .big-dot{display:block;color:var(--green);font-size:19px;line-height:16px}.dot-matrix .daily-dot{color:#4384be}.dot-matrix .no-dot{background:#fffafa}.dot-matrix .item-label.not-scheduled{color:#c43737}.dot-matrix tfoot th,.dot-matrix tfoot td{position:static;background:#f6f9fc;color:#35546c;font-weight:800;font-size:11px}.dot-matrix tfoot .over-target{background:var(--red-bg);color:#a61d25}.matrix-note{font-size:12px;color:var(--muted);line-height:1.6;margin:0 0 6px}
+    .item-result{display:none;margin-top:12px;padding:11px 14px;border-left:4px solid #3b82f6;background:#eff6ff;border-radius:7px;line-height:1.65;font-size:14px}.item-result.show{display:block}.item-result b{color:var(--navy)}.item-result.error{border-left-color:var(--red);background:var(--red-bg);color:#971e25}
+    .item-jump-navigator{display:none;position:fixed;right:22px;bottom:84px;z-index:20;width:min(280px,calc(100vw - 30px));background:#fff;border:1px solid #8eb9d7;border-radius:13px;box-shadow:0 10px 30px rgba(19,59,98,.22);overflow:hidden}.item-jump-navigator.show{display:block}.item-jump-drag{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;background:var(--navy);color:#fff;font-weight:800;font-size:14px;cursor:grab;touch-action:none;user-select:none}.item-jump-drag:active{cursor:grabbing}.item-jump-body{padding:11px 12px}.item-jump-body p{margin:0 0 8px;color:var(--muted);font-size:12px;line-height:1.45}.item-jump-dates{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:0 0 10px}.item-jump-date{padding:8px 9px;border-radius:8px;background:#f5f9fd;border:1px solid #d7e6f2}.item-jump-date span{display:block;color:var(--muted);font-size:11px;margin-bottom:2px}.item-jump-date b{font-size:16px;color:var(--navy)}.item-jump-months{display:flex;gap:7px;flex-wrap:wrap}.item-jump-months button{padding:7px 10px;font-size:13px;border-radius:7px;background:#e8f2ff;color:var(--navy);box-shadow:none;border:1px solid #b6d5eb}.item-jump-months button:hover{background:#cfe7f8}.back-to-top{position:fixed;right:22px;bottom:22px;z-index:19;padding:10px 13px;border-radius:9px;background:#fff;color:var(--navy);border:1px solid #8eb9d7;box-shadow:0 5px 15px rgba(19,59,98,.18)}.back-to-top:hover{background:#e8f2ff}.month.jump-target{animation:monthFlash 1.1s ease-out}@keyframes monthFlash{0%{box-shadow:0 0 0 5px #70c4f0}100%{box-shadow:none}}.dot-matrix tr.search-row-flash td{animation:searchRowFlash 4s ease-out}.dot-matrix tr.search-row-flash td:nth-child(-n+3){animation:searchRowFlash 4s ease-out}@keyframes searchRowFlash{0%{background:#cfeeff}42%{background:#e7f7ff}100%{background:#fff}}@media(max-width:650px){.item-jump-navigator{right:12px;bottom:72px}.back-to-top{right:12px;bottom:12px}}
+  </style>
+  <style>
+    .item-jump-minimize{padding:5px 8px;border:1px solid rgba(255,255,255,.58);border-radius:6px;background:rgba(255,255,255,.12);color:#fff;font-size:12px;box-shadow:none}.item-jump-minimize:hover{background:rgba(255,255,255,.24)}.item-jump-restore{display:none;position:fixed;right:22px;bottom:84px;z-index:20;padding:10px 12px;border-radius:9px;background:#fff;color:var(--navy);border:1px solid #8eb9d7;box-shadow:0 5px 15px rgba(19,59,98,.18);font-size:13px;transition:opacity .16s ease}.item-jump-restore.show{display:block}.item-jump-restore.arriving{opacity:0}.item-jump-restore:hover{background:#e8f2ff}.item-jump-fly{position:fixed;z-index:25;display:grid;place-items:center;background:var(--navy);color:#fff;border-radius:13px;box-shadow:0 10px 30px rgba(19,59,98,.22);font-size:14px;font-weight:800;pointer-events:none;transform-origin:top left;transition:transform .42s ease-in-out,opacity .42s ease}#replan{min-width:132px;transition:background .18s ease,transform .18s ease}#replan.is-working{background:#58748d;cursor:wait}#replan.is-done{background:var(--green);transform:scale(1.02)}#replan:disabled{opacity:1}.year-state{display:grid;gap:3px;min-width:152px;font-size:13px;color:var(--muted)}.year-state b{color:var(--navy);font-size:15px}.year-action{background:#16815e}.year-action:hover{background:#0f684b}.year-reset{background:#fff;color:var(--navy);border:1px solid #8eb9d7;box-shadow:none}.year-reset:hover{background:#e8f2ff}.year-reset:disabled{color:#9aa9b7;border-color:#d7e1ea;background:#f7f9fb;cursor:not-allowed}.annual-generator{display:flex;align-items:end;gap:16px;flex-wrap:wrap;margin-top:17px;padding:15px;border:1px solid #b6d5eb;border-radius:11px;background:#f4f9fd}.generator-heading{display:grid;gap:3px;min-width:185px}.generator-heading b{font-size:16px;color:var(--navy)}.generator-heading span,.history-preview{font-size:12px;line-height:1.55;color:var(--muted)}.annual-generator select{width:155px;padding:10px 11px;border:1px solid #aab9c8;border-radius:8px;background:var(--yellow);font:inherit;color:var(--ink)}.history-preview{flex:1 1 100%;padding:9px 11px;border-radius:7px;background:#fff;border-left:4px solid #4384be}.history-preview.error{border-left-color:var(--red);background:var(--red-bg);color:#971e25}.history-preview b{color:var(--navy)}@media(max-width:650px){.item-jump-restore{right:12px;bottom:72px}.annual-generator{align-items:stretch}.annual-generator .field,.annual-generator select{width:100%}}
+  </style>
+  <style>
+    .daily-legend{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:5px;background:#4384be}.monthly-calendar{border:1px solid var(--line);border-radius:12px;overflow:hidden;background:#fff}.calendar-toolbar{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:12px 14px;background:#eff6fc;border-bottom:1px solid var(--line)}.calendar-toolbar h3{margin:0;color:var(--navy);font-size:20px}.calendar-toolbar p{margin:2px 0 0;color:var(--muted);font-size:12px}.calendar-controls{display:flex;align-items:center;gap:10px}.calendar-month-picker{display:flex;align-items:center;gap:6px;color:#365a78;font-size:13px;font-weight:800}.calendar-month-picker select{min-width:86px;padding:8px 30px 8px 10px;border:1px solid #b6d5eb;border-radius:7px;background:#fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%23123b62' stroke-width='1.7'/%3E%3C/svg%3E") no-repeat right 10px center;color:var(--navy);font:inherit;appearance:none}.calendar-arrows{display:flex;gap:8px}.calendar-arrows button{min-width:40px;padding:8px 11px;font-size:22px;line-height:1;background:#fff;color:var(--navy);border:1px solid #b6d5eb;box-shadow:none}.calendar-arrows button:hover{background:#e8f2ff}.calendar-arrows button:disabled{opacity:.4;cursor:not-allowed}.calendar-scroll{overflow:auto}.calendar-grid{display:grid;grid-template-columns:repeat(7,minmax(145px,1fr));min-width:1015px}.calendar-weekday{padding:8px;text-align:center;background:#f8fbfe;border-right:1px solid #e2eaf0;border-bottom:1px solid #d7e1ea;font-size:13px;font-weight:800;color:#365a78}.calendar-weekday:nth-child(1),.calendar-weekday:nth-child(7){color:#8a5b5b}.calendar-day{min-height:150px;padding:7px;border-right:1px solid #e2eaf0;border-bottom:1px solid #e2eaf0;background:#fff;transition:background 4.2s ease,box-shadow 4.2s ease}.calendar-day.blank{background:#fafbfd}.calendar-day.weekend{background:#f6f7f9;color:#8a98a7}.calendar-day.holiday{background:#fff8f7}.calendar-date{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:7px;font-weight:800;color:var(--navy);font-size:14px}.calendar-day.weekend .calendar-date,.calendar-day.holiday .calendar-date{color:#7e8b98}.calendar-load{font-size:11px;white-space:nowrap;color:var(--green)}.calendar-load.high{color:var(--amber)}.calendar-load.over{color:var(--red)}.calendar-tasks{display:grid;gap:4px}.calendar-task{padding:4px 5px;border-radius:5px;background:#eaf6f1;border-left:3px solid var(--green);font-size:12px;line-height:1.35;color:#17364b}.calendar-task.daily{background:#edf5fc;border-left-color:#4384be}.calendar-task.overtime{background:#fff4e3;border-left-color:var(--amber)}.calendar-task.deferred{border-left-color:#8c3b91}.calendar-task small{display:block;color:#617287;font-size:10px;margin-top:1px}.calendar-empty{font-size:12px;color:#94a3b8;padding-top:5px}.calendar-closed{font-size:12px;color:#8a98a7;padding-top:6px}.calendar-day.search-day-flash{animation:calendarSearchFlash 4.2s ease-out}@keyframes calendarSearchFlash{0%{background:#cfeeff;box-shadow:inset 0 0 0 3px #3e9fd0}45%{background:#e9f8ff;box-shadow:inset 0 0 0 2px #8bcce9}100%{background:#fff;box-shadow:inset 0 0 0 0 transparent}}@media(max-width:650px){.calendar-toolbar{padding:10px}.calendar-toolbar h3{font-size:18px}.calendar-controls{gap:6px}.calendar-month-picker label{display:none}.calendar-grid{min-width:910px}.calendar-day{min-height:132px}}
+  </style>
+  <style>
+    .calendar-title-select{padding:1px 29px 1px 0;border:0;background:transparent url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%23123b62' stroke-width='1.7'/%3E%3C/svg%3E") no-repeat right center;color:var(--navy);font:800 20px "Microsoft JhengHei","Noto Sans TC",Arial,sans-serif;appearance:none;cursor:pointer}.calendar-title-select:focus{outline:3px solid #99d4f8;outline-offset:3px;border-radius:4px}@media(max-width:650px){.calendar-title-select{font-size:18px}}
+  </style>
+  <style>
+    .matrix-toolbar{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:12px 14px;background:#eff6fc;border-bottom:1px solid var(--line)}.matrix-toolbar p{margin:2px 0 0;color:var(--muted);font-size:12px}.matrix-toolbar .calendar-arrows{flex:0 0 auto}.matrix-card{margin:0}.matrix-scroll{border:0;border-radius:0;max-height:540px}@media(max-width:650px){.matrix-toolbar{padding:10px}}
+  </style>
+  <link rel="stylesheet" href="./automation-integration.css?v=93">
+</head>
+<body>
+  <header class="top"><div class="title"><div class="title-mark">▦</div><div><h1 id="planTitle">116年度｜每日保養自動排程</h1><p id="planSubtitle">摩天大樓・116 年標準計畫｜依全年實際日期安排每日工作</p><p class="version-stamp">第 93 版｜補做保留、同工項不連續派工</p></div></div></header>
+  <main class="wrap">
+    <section class="panel" id="controlPanel">
+      <div class="controls">
+        <label class="field">可用保養人數<input id="staff" type="number" min="1" value="6"><span>目前預設：6 位機電工程師</span></label>
+        <label class="field">每人每日可投入保養時間<input id="dailyHours" type="number" min="1" max="8" step="0.5" value="5"><span>目前測試預設：5 小時</span></label>
+        <button id="replan" aria-live="polite">重新排程</button>
+        <div class="year-state"><b id="activePlanYear">目前：116 年標準計畫</b><span id="planYearNote">以現有預設資料排程</span></div>
+        <button id="viewPreviousPlan" class="year-reset" type="button" disabled>查看上一年度計畫</button>
+        <label class="field">查詢項次<input id="itemNo" type="number" min="1" step="1" placeholder="例如 1"><span>依下方保養工項表的項次輸入</span></label>
+        <button id="findItem">查詢安排日期</button>
+        <div class="hint"><b>計算方式：</b>一天容量＝可用人數 × 每人每日可投入時間。這是平常的容量目標，不是定期保養的刪除條件；放假或當週容量不足時，定期工項仍會派到下一個較空的工作日，並顯示為「超出目標」。只有所需人數大於現有人數時，才無法派出。</div>
+      </div>
+      <section class="annual-generator" aria-label="建立年度草案">
+        <div class="generator-heading"><b>建立年度草案</b><span>僅在已匯入官方行事曆時允許生成</span></div>
+        <label class="field">要生成的年度（民國年）<input id="targetRocYear" type="number" min="1" step="1" value="117"><span>已匯入官方行事曆的年度皆可生成</span></label>
+        <label class="field">實績資料回看方式<select id="historyMode"><option value="3">最近 3 個月</option><option value="6">最近 6 個月</option><option value="12" selected>最近 12 個月</option><option value="24">最近 24 個月</option><option value="custom">自訂起訖日</option></select><span>用來決定估計工時的資料範圍</span></label>
+        <label class="field">資料截止日<input id="historyEnd" type="date" value="2027-10-31"><span>系統從此日期往前回看</span></label>
+        <label id="historyStartWrap" class="field hidden">自訂開始日<input id="historyStart" type="date" value="2026-11-01"><span>僅在「自訂起訖日」時使用</span></label>
+        <button id="generateYear" class="year-action" type="button">生成 117 年草案</button>
+        <div id="historyPreview" class="history-preview" aria-live="polite"></div>
+      </section>
+      <div id="itemResult" class="item-result" aria-live="polite"></div>
+      <div class="stats" id="stats"></div>
+    </section>
+
+    <section id="monthlyCalendarPanel" class="panel">
+      <h2>每日保養行事曆</h2>
+      <p id="calendarRuleNote" class="sub">每天的保養工作直接寫在日期格內。六、日不排保養；查詢項次後，會自動切換到該日期並以淡色提示標示。</p>
+      <div class="legend"><span><i class="dot-ok"></i>一般保養</span><span><i class="daily-legend"></i>每日水電紀錄</span><span><i class="dot-warn"></i>超出目標</span></div>
+      <div id="calendar" class="monthly-calendar"></div>
+      <div class="unassigned hidden" id="unassigned"></div>
+    </section>
+
+    <section id="dotMatrixPanel" class="panel">
+      <h2>每日保養點點圖</h2>
+      <p class="sub">與上方行事曆使用完全相同的排程資料；每個點代表該工項已排在當日。切換任一區的月份，兩種檢視會同步更新。</p>
+      <div id="dotMatrix" class="matrix-card"></div>
+    </section>
+
+    <section class="panel">
+      <h2>本版使用的工項與工時</h2>
+      <p class="sub">資料來自第 51 版工項主檔的已確認人數／每人作業時間。此頁顯示的是程式資料，不需開啟 Excel 才能使用。</p>
+      <div class="master"><table><thead><tr><th>項次</th><th>週期</th><th>保養工項</th><th>來源週計畫工項</th><th>需要人數</th><th>每人作業時間</th></tr></thead><tbody id="master"></tbody></table></div>
+    </section>
+    <div id="workOrderSync" class="history-preview" role="status" aria-live="polite">獨立開啟時僅顯示排程；嵌入派工平台後會同步工單。</div>
+    <p class="foot">嵌入派工平台時，重新排程會同步今天起至所選年度年底的工單；過去及已完成工單保留。重新排程會依上方人數與每日投入時間立即重算。排程範圍為 1/1 至 12/31；六日與已驗證的官方平日紅休不派保養。年度行事曆未匯入時，系統會禁止生成，避免產生錯誤計畫。</p>
+  </main>
+  <button id="itemJumpRestore" class="item-jump-restore" type="button">查詢跳轉</button>
+  <button id="backToTop" class="back-to-top" type="button">回頂端</button>
+  <aside id="itemJumpNavigator" class="item-jump-navigator" aria-label="查詢項次月份跳轉">
+    <div id="itemJumpDrag" class="item-jump-drag"><span>項次月份跳轉</span><button id="itemJumpMinimize" class="item-jump-minimize" type="button">縮小</button></div>
+    <div class="item-jump-body"><p id="itemJumpLabel">查詢後可依日期順序跳至每一筆安排。</p><div class="item-jump-dates"><div class="item-jump-date"><span>現在是</span><b id="itemJumpCurrent">尚未跳轉</b></div><div class="item-jump-date"><span>下次是</span><b id="itemJumpNextDate">—</b></div></div><div id="itemJumpMonths" class="item-jump-months"></div></div>
+  </aside>
+
+<script src="./official-calendar-client.js"></script>
+<script src="./data/maintenance-plan-115.js?v=115-1112"></script>
+<script>
+  // 目前這份主計畫為民國 116 年；未來可由年度主檔或其他模組提供基準年度。
+  const baseYear = 2027;
+  let year = baseYear;
+  // 116 年（西元 2027）平日紅休，依行政院人事行政總處核定之政府行政機關辦公日曆表擷取。
+  // 其他年度待年度行事曆輸入端／後端抓取官方資料後再加入，不自行猜測。
+  // 平日紅休僅採行政院人事行政總處已公告的辦公日曆表；週六、日另由 isWorkday 統一排除。
+  const holidaysByYear = {
+    2026:['2026-01-01','2026-02-16','2026-02-17','2026-02-18','2026-02-19','2026-02-20','2026-02-27','2026-04-03','2026-04-06','2026-05-01','2026-06-19','2026-09-25','2026-09-28','2026-10-09','2026-10-26','2026-12-25'],
+    2027:['2027-01-01','2027-02-04','2027-02-05','2027-02-08','2027-02-09','2027-02-10','2027-03-01','2027-04-05','2027-04-06','2027-04-30','2027-06-09','2027-09-15','2027-09-28','2027-10-11','2027-10-25','2027-12-24','2027-12-31']
+  };
+  let holidays = new Set();
+  let calendarDataReady = false;
+  function hasOfficialCalendar(targetYear){return Array.isArray(holidaysByYear[targetYear])&&holidaysByYear[targetYear].length>0;}
+  const tasks = [
+    {name:'水電度數紀錄表', cycle:'日', people:1, hours:1, source:'水電每日度數紀錄表'},
+    {name:'電梯電力回升紀錄表', cycle:'週', people:1, hours:1, source:'電梯電力回升裝置每週紀錄查表'},
+    {name:'廢棄物紀錄表', cycle:'週', people:1, hours:1, source:'使用者新增週紀錄工項'},
+    {name:'發電機保養', cycle:'月', people:2, hours:1, source:'發電機無載測試及檢查、保養、清潔'},
+    {name:'發電機檢查', cycle:'月', people:2, hours:1, source:'發電機無載測試及檢查、保養、清潔'},
+    {name:'消防栓', cycle:'季', people:2, hours:7, source:'消防栓箱點檢'},
+    {name:'滅火器', cycle:'季', people:2, hours:7, source:'滅火器檢查'},
+    {name:'緊急照明', cycle:'季', people:2, hours:2, source:'緊急照明燈、避難指示燈點檢'},
+    {name:'避難指示燈', cycle:'季', people:2, hours:2, source:'緊急照明燈、避難指示燈點檢'},
+    {name:'消防灑水、泡沫、消防泵', cycle:'季', people:2, hours:4, source:'消防撒水、泡沬、消防泵浦設備保養及啟動檢查'},
+    {name:'消防排煙', cycle:'季', people:2, hours:3, source:'消防排煙系統保養及啟動檢查'},
+    {name:'消防受信總機', cycle:'半年', people:2, hours:1, source:'消防受信總機清潔保養檢查'},
+    {name:'冰水主機', cycle:'季', people:4, hours:1.5, source:'冰水主機清潔、冷卻水泵浦保養檢查'},
+    {name:'冷卻水泵', cycle:'季', people:4, hours:1.5, source:'冰水主機清潔、冷卻水泵浦保養檢查'},
+    {name:'冷卻水塔清洗', cycle:'月', people:4, hours:4, source:'空調冷卻水塔清洗'},
+    {name:'空調回風濾網', cycle:'季', people:4, hours:1.5, source:'空調回風濾網清洗及出風口清潔'},
+    {name:'空調出風口', cycle:'季', people:4, hours:1.5, source:'空調回風濾網清洗及出風口清潔'},
+    {name:'空調室內送風機', cycle:'半年', people:4, hours:7, source:'空調室內送風機排水盤清潔及排水檢查'},
+    {name:'冷卻水管除鏽及油漆', cycle:'年', people:4, hours:2, source:'冷卻水管及防震基座除鏽及油漆'},
+    {name:'防震基座除鏽及油漆', cycle:'年', people:4, hours:2, source:'冷卻水管及防震基座除鏽及油漆'},
+    {name:'頂樓雜草清理', cycle:'月', people:2, hours:1, source:'大樓頂樓、週遭雜草拔除及廢棄物清理'},
+    {name:'頂樓廢棄物清理', cycle:'月', people:2, hours:1, source:'大樓頂樓、週遭雜草拔除及廢棄物清理'},
+    {name:'低壓電盤點檢', cycle:'年', people:2, hours:7, source:'低壓配電盤設備檢查清潔螺絲上緊'},
+    {name:'監視器外觀', cycle:'季', people:2, hours:1.5, source:'監視器外觀擦拭及監視主機檢查'},
+    {name:'監視設備主機', cycle:'季', people:2, hours:1.5, source:'監視器外觀擦拭及監視主機檢查'},
+    {name:'下水池揚水、汙水、廢水泵', cycle:'月', people:2, hours:4, source:'下水池頂部、揚水、汙水、廢水泵浦檢測'},
+    {name:'連續壁', cycle:'季', people:2, hours:4, source:'連續壁檢查'},
+    {name:'機電工具清點', cycle:'年', people:2, hours:3, source:'機電工具清點'},
+    {name:'機電耗材', cycle:'月', people:2, hours:4, source:'機電耗材清點'},
+    {name:'停車場進風機', cycle:'月', people:2, hours:2, source:'停車場進、排氣風機檢查'},
+    {name:'停車場排風機', cycle:'月', people:2, hours:2, source:'停車場進、排氣風機檢查'},
+    {name:'全棟機房門鎖', cycle:'半年', people:2, hours:2, source:'全棟各機房、管道間門鎖及排風扇檢查清潔'},
+    {name:'全棟管道間門鎖', cycle:'半年', people:2, hours:3, source:'全棟各機房、管道間門鎖及排風扇檢查清潔'},
+    {name:'所有排風扇護網', cycle:'半年', people:2, hours:3, source:'全棟各機房、管道間門鎖及排風扇檢查清潔'},
+    {name:'沙包／防水閘門檢查', cycle:'半年', people:2, hours:2, source:'檢查沙包及防水閘門測試'},
+    {name:'上水池與頂樓警報', cycle:'月', people:2, hours:2, source:'上水池頂部、頂樓警報系統、避雷針、航空警示燈及爬梯檢查'},
+    {name:'航警燈與避雷針', cycle:'月', people:2, hours:2, source:'上水池頂部、頂樓警報系統、避雷針、航空警示燈及爬梯檢查'},
+    {name:'爬梯檢查', cycle:'月', people:2, hours:4, source:'上水池頂部、頂樓警報系統、避雷針、航空警示燈及爬梯檢查'},
+    {name:'機械保全', cycle:'月', people:2, hours:2, source:'機械保全系統測試檢查'},
+    {name:'自動門', cycle:'月', people:2, hours:1, source:'自動門測試檢查'},
+    {name:'飲水機', cycle:'月', people:2, hours:4, source:'生飲水機測試檢查'},
+    {name:'電梯關人狀況處理流程演練', cycle:'年', people:4, hours:1, source:'電梯關人狀況處理流程演練'},
+    {name:'防水閘門處理流程演練', cycle:'年', people:4, hours:1, source:'防水閘門處理流程演練'},
+    {name:'無預警停水狀況處理流程演練', cycle:'年', people:4, hours:1, source:'無預警停水狀況處理流程演練'},
+    {name:'無預警停、復電狀況處理流程演練', cycle:'年', people:4, hours:1, source:'無預警停、復電狀況處理流程演練'}
+  ];
+  const lookup = Object.fromEntries(tasks.map(t=>[t.name,t]));
+  const cycleRank={日:1,週:2,月:3,季:4,半年:5,年:6};
+  const orderedTasks=()=>tasks.slice().sort((a,b)=>(cycleRank[a.cycle]-cycleRank[b.cycle])||a.name.localeCompare(b.name,'zh-Hant'));
+  let latestPlan=null;
+  function buildYearCalendar(targetYear){
+    year=targetYear;
+    holidays=new Set(holidaysByYear[year]||[]);
+  }
+  const f = n => Number.isInteger(n) ? String(n) : n.toFixed(1).replace(/\.0$/,'');
+  // 不用 toISOString：臺灣時區的凌晨會被轉成前一天 UTC，會把日期／假日判錯。
+  const weekday = ['日','一','二','三','四','五','六'];
+  function isoDate(d){ return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; }
+  function dateFromIso(s){ const [y,m,d]=s.split('-').map(Number); return new Date(y,m-1,d); }
+  function isWorkday(date){const key=isoDate(date);return date.getDay()>0&&date.getDay()<6&&!holidays.has(key);}
+  function fullYearDates(){const dates=[];for(let date=new Date(year,0,1);date<new Date(year+1,0,1);date.setDate(date.getDate()+1))dates.push(isoDate(date));return dates;}
+  function cycleWindows(cycle){
+    const windows=[],yearStart=new Date(year,0,1),yearEnd=new Date(year,11,31),make=(start,end,label)=>windows.push({start:isoDate(start),end:isoDate(end),label});
+    if(cycle==='週'){
+      // 週保養一律以週日～週六為一週；年度前不足一週的日期屬前一年，不在本年度另補一次。
+      const firstSunday=new Date(yearStart);
+      firstSunday.setDate(firstSunday.getDate()+((7-firstSunday.getDay())%7));
+      for(let start=firstSunday;start<=yearEnd;start.setDate(start.getDate()+7)){
+        const end=new Date(start);
+        end.setDate(end.getDate()+6);
+        if(end>yearEnd)end.setTime(yearEnd.getTime());
+        make(new Date(start),end,`${isoDate(start)} ～ ${isoDate(end)}`);
+      }
+    }
+    if(cycle==='月'){for(let month=0;month<12;month++){const start=new Date(year,month,1),end=new Date(year,month+1,0);make(start,end,`${month+1} 月`);}}
+    if(cycle==='季'){for(let quarter=0;quarter<4;quarter++){const start=new Date(year,quarter*3,1),end=new Date(year,quarter*3+3,0);make(start,end,`第 ${quarter+1} 季`);}}
+    if(cycle==='半年'){for(let half=0;half<2;half++){const start=new Date(year,half*6,1),end=new Date(year,half*6+6,0);make(start,end,`第 ${half+1} 半年`);}}
+    if(cycle==='年')make(yearStart,yearEnd,`${year} 年`);
+    return windows;
+  }
+  function detail(task){return `${task.people} 人 × ${f(task.hours)} 小時`}
+  function arrange(){
+    const staff=Math.max(1,Number(document.querySelector('#staff').value)||1);
+    const maxPerPerson=Math.max(.5,Number(document.querySelector('#dailyHours').value)||.5);
+    localStorage.setItem('maintenance.staff',staff); localStorage.setItem('maintenance.dailyHours',maxPerPerson);
+    const cap=staff*maxPerPerson, days={}, unassigned=[], overTarget=[], deferred=[];
+    fullYearDates().forEach(key=>{const date=dateFromIso(key);if(isWorkday(date))days[key]={date:key,tasks:[],load:0};});
+    // 日保養固定存在每個工作日，先放入以免其他定期工項錯估當日負載。
+    Object.values(days).forEach(day=>tasks.filter(task=>task.cycle==='日').forEach(task=>{day.tasks.push({task,tag:'daily'});day.load+=task.people*task.hours;}));
+    function place(task,window){
+      if(task.people>staff){unassigned.push({task,window,why:`需要 ${task.people} 人；目前設定只有 ${staff} 人`});return;}
+      const required=task.people*task.hours,dueDays=Object.values(days).filter(day=>day.date>=window.start&&day.date<=window.end).sort((a,b)=>a.load-b.load||a.date.localeCompare(b.date));
+      const fallback=Object.values(days).filter(day=>day.date>window.end).sort((a,b)=>a.date.localeCompare(b.date))[0];
+      // 前一週整週休假時，補做會落到本週。保留補做，同時把本週同工項排到後段，避免連續兩天。
+      const carriedDates=Object.values(days).filter(day=>day.date>=window.start&&day.date<=window.end&&day.tasks.some(entry=>entry.task===task&&entry.deferred)).map(day=>day.date).sort();
+      const afterCarry=carriedDates.length?dueDays.filter(day=>day.date>carriedDates.at(-1)).sort((a,b)=>a.date.localeCompare(b.date)):[];
+      const normalChoice=dueDays.find(day=>day.load+required<=cap+0.0001)||dueDays[0];
+      const separatedChoice=afterCarry.filter(day=>day.load+required<=cap+0.0001).at(-1)||afterCarry.at(-1);
+      const chosen=separatedChoice||normalChoice||fallback;
+      if(!chosen){unassigned.push({task,window,why:'本年度已無可安排的工作日'});return;}
+      const isDeferred=chosen.date>window.end,overLimit=task.hours>maxPerPerson||chosen.load+required>cap+0.0001;
+      chosen.tasks.push({task,tag:'periodic',overtime:overLimit,deferred:isDeferred,cycleStart:window.start,cycleEnd:window.end,deferredFrom:isDeferred?window.label:''});chosen.load+=required;
+      if(overLimit)overTarget.push({task,window,day:chosen.date});if(isDeferred)deferred.push({task,window,day:chosen.date});
+    }
+    orderedTasks().filter(task=>task.cycle!=='日').forEach(task=>cycleWindows(task.cycle).forEach(window=>place(task,window)));
+    return {staff,maxPerPerson,cap,days,unassigned,overTarget,deferred};
+  }
+  function taskLine(entry){const t=entry.task; const cls=entry.tag==='daily'?'task daily':'task'; return `<div class="${cls}"><i class="point"></i><span class="text">${t.name}</span><span class="meta">${detail(t)}</span></div>`}
+  let visibleMonth=0;
+  function calendarTaskLine(entry){const t=entry.task,classes=['calendar-task'];if(entry.tag==='daily')classes.push('daily');if(entry.overtime)classes.push('overtime');if(entry.deferred)classes.push('deferred');return `<div class="${classes.join(' ')}">${t.name}<small>${detail(t)}${entry.deferred?`・補做（原 ${entry.deferredFrom}）`:''}${entry.overtime?'・超出目標':''}</small></div>`}
+  function renderMonthlyCalendar(result){
+    const {days,cap,staff,maxPerPerson}=result,mount=document.querySelector('#calendar'),first=new Date(year,visibleMonth,1),monthLength=new Date(year,visibleMonth+1,0).getDate(),startDay=first.getDay(),cells=[];
+    for(let i=0;i<startDay;i++)cells.push('<div class="calendar-day blank" aria-hidden="true"></div>');
+    for(let dayNumber=1;dayNumber<=monthLength;dayNumber++){
+      const date=new Date(year,visibleMonth,dayNumber),key=isoDate(date),planned=days[key],isWeekend=date.getDay()===0||date.getDay()===6,isHoliday=holidays.has(key),closed=isWeekend||isHoliday;
+      let content='<div class="calendar-closed">休息日，不排保養</div>',load='';
+      if(!closed&&planned){const perPerson=planned.load/staff,ratio=perPerson/maxPerPerson,loadClass=ratio>1?'over':ratio>=.8?'high':'';load=`<span class="calendar-load ${loadClass}">平均每人 ${f(perPerson)} / ${f(maxPerPerson)} 小時</span>`;content=planned.tasks.length?`<div class="calendar-tasks">${planned.tasks.map(calendarTaskLine).join('')}</div>`:'<div class="calendar-empty">本日無排定保養</div>';}
+      cells.push(`<article id="calendar-day-${key}" class="calendar-day${closed?' '+(isWeekend?'weekend':'holiday'):''}"><div class="calendar-date"><span>${dayNumber}（週${weekday[date.getDay()]}）</span>${load}</div>${content}</article>`);
+    }
+    while(cells.length%7)cells.push('<div class="calendar-day blank" aria-hidden="true"></div>');
+    const prevDisabled=visibleMonth===0?' disabled':'',nextDisabled=visibleMonth===11?' disabled':'',monthOptions=Array.from({length:12},(_,month)=>`<option value="${month}"${month===visibleMonth?' selected':''}>${month+1} 月</option>`).join('');
+    mount.innerHTML=`<header class="calendar-toolbar"><div><select id="calendarMonthSelect" class="calendar-title-select" aria-label="選擇月份">${monthOptions}</select><p>直接查看每日排定的保養工作</p></div><div class="calendar-arrows"><button id="calendarPrev" type="button" aria-label="查看前一個月"${prevDisabled}>‹</button><button id="calendarNext" type="button" aria-label="查看下一個月"${nextDisabled}>›</button></div></header><div class="calendar-scroll"><div class="calendar-grid"><div class="calendar-weekday">週日</div><div class="calendar-weekday">週一</div><div class="calendar-weekday">週二</div><div class="calendar-weekday">週三</div><div class="calendar-weekday">週四</div><div class="calendar-weekday">週五</div><div class="calendar-weekday">週六</div>${cells.join('')}</div></div>`;
+    document.querySelector('#calendarPrev').addEventListener('click',()=>{visibleMonth=Math.max(0,visibleMonth-1);renderMonthViews(latestPlan);});
+    document.querySelector('#calendarNext').addEventListener('click',()=>{visibleMonth=Math.min(11,visibleMonth+1);renderMonthViews(latestPlan);});
+    document.querySelector('#calendarMonthSelect').addEventListener('change',event=>{visibleMonth=Number(event.target.value);renderMonthViews(latestPlan);});
+  }
+  function renderMonthlyDotMatrix(result){
+    const {days,cap,staff,maxPerPerson}=result,mount=document.querySelector('#dotMatrix'),dateKeys=Object.keys(days).filter(key=>dateFromIso(key).getMonth()===visibleMonth).sort(),rows=orderedTasks();
+    const columns=`<colgroup><col class="item-no"><col class="cycle-col"><col class="item-col">${dateKeys.map(()=>'<col class="date-col">').join('')}</colgroup>`;
+    const header=dateKeys.map(key=>{const date=dateFromIso(key);return `<th>${date.getMonth()+1}/${date.getDate()}<br><small>週${weekday[date.getDay()]}</small></th>`}).join('');
+    const body=rows.map((task,index)=>{const hasDot=dateKeys.some(key=>days[key].tasks.some(entry=>entry.task===task));const cells=dateKeys.map(key=>{const entry=days[key].tasks.find(item=>item.task===task);if(!entry)return '<td class="dot-cell"></td>';const daily=entry.tag==='daily'?' daily-dot':'';return `<td id="dot-cell-${index+1}-${key}" class="dot-cell" title="${task.name}：${detail(task)}"><span class="big-dot${daily}">●</span></td>`}).join('');return `<tr class="${hasDot?'':'no-dot'}"><td>${index+1}</td><td><span class="cycle cycle-${task.cycle}">${task.cycle}</span></td><td class="item-label ${hasDot?'':'not-scheduled'}">${task.name}<br><small>${detail(task)}</small></td>${cells}</tr>`;}).join('');
+    const averageHours=dateKeys.map(key=>`<td>${f(days[key].load/staff)} 小時</td>`).join(''),targetStatus=dateKeys.map(key=>{const over=days[key].load/staff>maxPerPerson;return `<td class="${over?'over-target':''}">${over?'超過上限':'可負荷'}</td>`}).join('');
+    const prevDisabled=visibleMonth===0?' disabled':'',nextDisabled=visibleMonth===11?' disabled':'',monthOptions=Array.from({length:12},(_,month)=>`<option value="${month}"${month===visibleMonth?' selected':''}>${month+1} 月</option>`).join('');
+    mount.innerHTML=`<header class="matrix-toolbar"><div><select id="matrixMonthSelect" class="calendar-title-select" aria-label="選擇點點圖月份">${monthOptions}</select><p>點與上方行事曆為同一筆排程資料</p></div><div class="calendar-arrows"><button id="matrixPrev" type="button" aria-label="查看點點圖前一個月"${prevDisabled}>‹</button><button id="matrixNext" type="button" aria-label="查看點點圖下一個月"${nextDisabled}>›</button></div></header><div class="matrix-scroll"><table class="dot-matrix" style="width:${322+dateKeys.length*52}px">${columns}<thead><tr><th>項次</th><th>週期</th><th>保養工項</th>${header}</tr></thead><tbody>${body}</tbody><tfoot><tr><th colspan="3">平均每位人員預估工時</th>${averageHours}</tr><tr><th colspan="3">是否超過每人每日上限</th>${targetStatus}</tr></tfoot></table></div>`;
+    document.querySelector('#matrixPrev').addEventListener('click',()=>{visibleMonth=Math.max(0,visibleMonth-1);renderMonthViews(latestPlan);});
+    document.querySelector('#matrixNext').addEventListener('click',()=>{visibleMonth=Math.min(11,visibleMonth+1);renderMonthViews(latestPlan);});
+    document.querySelector('#matrixMonthSelect').addEventListener('change',event=>{visibleMonth=Number(event.target.value);renderMonthViews(latestPlan);});
+  }
+  function renderMonthViews(result){renderMonthlyCalendar(result);renderMonthlyDotMatrix(result);}
+  function render(result){
+    const {staff,maxPerPerson,cap,days,unassigned,overTarget,deferred}=result;
+    const scheduled=Object.values(days).reduce((sum,d)=>sum+d.tasks.length,0);
+    document.querySelector('#stats').innerHTML=`<div class="stat green">已排工作<strong>${scheduled} 項</strong></div><div class="stat">每人每日上限<strong>${f(maxPerPerson)} 小時</strong></div><div class="stat">可用保養人數<strong>${staff} 人</strong></div><div class="stat">超出目標仍派<strong>${overTarget.length} 項</strong></div><div class="stat">假日後順延<strong>${deferred.length} 項</strong></div><div class="stat red">未排工作<strong>${unassigned.length} 項</strong></div>`;
+    const box=document.querySelector('#unassigned');
+    if(!unassigned.length){box.classList.add('hidden');box.innerHTML='';}
+    else{box.classList.remove('hidden');box.innerHTML=`<h3>未排工作（不硬塞到其他日期）</h3><ul>${unassigned.map(x=>`<li><b>${x.window.label}：</b>${x.task.name}（${detail(x.task)}）－${x.why}</li>`).join('')}</ul>`;}
+    renderMonthViews(result);
+    document.querySelector('#master').innerHTML=orderedTasks().map((t,index)=>`<tr><td>${index+1}</td><td class="cycle cycle-${t.cycle}">${t.cycle}</td><td>${t.name}</td><td>${t.source}</td><td>${t.people} 人</td><td>${f(t.hours)} 小時</td></tr>`).join('');
+  }
+  let itemJumpMinimized=localStorage.getItem('maintenance.itemJumpMinimized')==='1';
+  function hideItemJumpNavigator(){document.querySelector('#itemJumpNavigator').classList.remove('show');document.querySelector('#itemJumpRestore').classList.remove('show','arriving');}
+  function minimizeItemJumpNavigator(){
+    const navigator=document.querySelector('#itemJumpNavigator'),restore=document.querySelector('#itemJumpRestore');
+    if(!navigator.classList.contains('show'))return;
+    const source=navigator.getBoundingClientRect();
+    restore.classList.add('show','arriving');
+    const target=restore.getBoundingClientRect();
+    const fly=document.createElement('div');
+    fly.className='item-jump-fly';fly.textContent='項次月份跳轉';
+    Object.assign(fly.style,{left:`${source.left}px`,top:`${source.top}px`,width:`${source.width}px`,height:`${source.height}px`});
+    document.body.append(fly);
+    navigator.classList.remove('show');
+    window.requestAnimationFrame(()=>{fly.style.transform=`translate(${target.left-source.left}px,${target.top-source.top}px) scale(${target.width/source.width},${target.height/source.height})`;fly.style.opacity='.15';});
+    window.setTimeout(()=>{fly.remove();restore.classList.remove('arriving');},430);
+    itemJumpMinimized=true;localStorage.setItem('maintenance.itemJumpMinimized','1');
+  }
+  function restoreItemJumpNavigator(){
+    const navigator=document.querySelector('#itemJumpNavigator'),restore=document.querySelector('#itemJumpRestore');
+    restore.classList.remove('show','arriving');navigator.classList.add('show');
+    itemJumpMinimized=false;localStorage.removeItem('maintenance.itemJumpMinimized');
+  }
+  function jumpToMonth(month){
+    visibleMonth=Math.max(0,Math.min(11,month-1));
+    renderMonthViews(latestPlan);
+    const target=document.querySelector('#monthlyCalendarPanel');
+    if(!target)return;
+    target.scrollIntoView({behavior:'smooth',block:'start'});
+    target.classList.remove('jump-target');void target.offsetWidth;target.classList.add('jump-target');
+  }
+  let itemJumpState={itemNo:null,entries:[],currentIndex:-1,nextIndex:0};
+  function shortDate(entry){if(!entry)return '—';const date=dateFromIso(entry.date);return `${date.getMonth()+1}月${date.getDate()}日`;}
+  function updateItemJumpLabel(task){
+    const label=document.querySelector('#itemJumpLabel'),total=itemJumpState.entries.length,current=itemJumpState.entries[itemJumpState.currentIndex],next=itemJumpState.entries[itemJumpState.nextIndex],button=document.querySelector('#itemJumpNextButton');
+    label.textContent=`${task.name}：共 ${total} 筆安排`;
+    document.querySelector('#itemJumpCurrent').textContent=current?shortDate(current):'尚未跳轉';
+    document.querySelector('#itemJumpNextDate').textContent=shortDate(next);
+    if(button)button.textContent=current?'跳至下一筆安排':'跳至第一筆安排';
+  }
+  function flashSearchDay(cell){
+    if(!cell)return;
+    cell.classList.remove('search-day-flash');void cell.offsetWidth;cell.classList.add('search-day-flash');
+    window.setTimeout(()=>cell.classList.remove('search-day-flash'),4250);
+  }
+  function flashSearchRow(cell){
+    const row=cell?.closest('tr');
+    if(!row)return;
+    row.classList.remove('search-row-flash');void row.offsetWidth;row.classList.add('search-row-flash');
+    window.setTimeout(()=>row.classList.remove('search-row-flash'),4050);
+  }
+  function jumpToScheduledEntry(task){
+    const entry=itemJumpState.entries[itemJumpState.nextIndex];
+    if(!entry)return;
+    const date=dateFromIso(entry.date),month=date.getMonth()+1;
+    visibleMonth=month-1;renderMonthViews(latestPlan);
+    const cell=document.querySelector(`#calendar-day-${entry.date}`),dotCell=document.querySelector(`#dot-cell-${itemJumpState.itemNo}-${entry.date}`);
+    if(cell){
+      // 跳至實際日期格，而不是只跳到行事曆區塊標題。
+      cell.scrollIntoView({behavior:'smooth',block:'center',inline:'center'});
+      window.requestAnimationFrame(()=>{flashSearchDay(cell);flashSearchRow(dotCell);});
+    }else{jumpToMonth(month);}
+    itemJumpState.currentIndex=itemJumpState.nextIndex;
+    itemJumpState.nextIndex=(itemJumpState.nextIndex+1)%itemJumpState.entries.length;
+    updateItemJumpLabel(task);
+  }
+  function showItemJumpNavigator(task,itemNo,entries){
+    const navigator=document.querySelector('#itemJumpNavigator'),mount=document.querySelector('#itemJumpMonths');
+    itemJumpState={itemNo,entries,currentIndex:-1,nextIndex:0};
+    mount.innerHTML='';
+    const button=document.createElement('button');button.id='itemJumpNextButton';button.type='button';button.setAttribute('aria-label',`依日期順序跳至 ${task.name} 的下一筆安排`);button.addEventListener('click',()=>jumpToScheduledEntry(task));mount.append(button);
+    updateItemJumpLabel(task);
+    if(itemJumpMinimized)document.querySelector('#itemJumpRestore').classList.add('show');else navigator.classList.add('show');
+  }
+  function setupItemJumpNavigator(){
+    const navigator=document.querySelector('#itemJumpNavigator'),drag=document.querySelector('#itemJumpDrag'),minimize=document.querySelector('#itemJumpMinimize'),restore=document.querySelector('#itemJumpRestore');
+    const saved=localStorage.getItem('maintenance.itemJumpPosition');
+    if(saved){try{const {left,top}=JSON.parse(saved);if(Number.isFinite(left)&&Number.isFinite(top)){navigator.style.left=`${left}px`;navigator.style.top=`${top}px`;navigator.style.right='auto';navigator.style.bottom='auto';}}catch(e){localStorage.removeItem('maintenance.itemJumpPosition');}}
+    let active=false,startX=0,startY=0,startLeft=0,startTop=0;
+    drag.addEventListener('pointerdown',event=>{active=true;drag.setPointerCapture(event.pointerId);const rect=navigator.getBoundingClientRect();startX=event.clientX;startY=event.clientY;startLeft=rect.left;startTop=rect.top;event.preventDefault();});
+    drag.addEventListener('pointermove',event=>{if(!active)return;const rect=navigator.getBoundingClientRect();const left=Math.max(8,Math.min(window.innerWidth-rect.width-8,startLeft+event.clientX-startX));const top=Math.max(8,Math.min(window.innerHeight-rect.height-8,startTop+event.clientY-startY));navigator.style.left=`${left}px`;navigator.style.top=`${top}px`;navigator.style.right='auto';navigator.style.bottom='auto';});
+    const finish=()=>{if(!active)return;active=false;const rect=navigator.getBoundingClientRect();localStorage.setItem('maintenance.itemJumpPosition',JSON.stringify({left:Math.round(rect.left),top:Math.round(rect.top)}));};
+    drag.addEventListener('pointerup',finish);drag.addEventListener('pointercancel',finish);
+    minimize.addEventListener('pointerdown',event=>event.stopPropagation());
+    minimize.addEventListener('click',event=>{event.stopPropagation();minimizeItemJumpNavigator();});
+    restore.addEventListener('click',restoreItemJumpNavigator);
+  }
+  function findItem(){
+    const input=document.querySelector('#itemNo'),box=document.querySelector('#itemResult');
+    const itemNo=Number(input.value),task=Number.isInteger(itemNo)&&itemNo>0?orderedTasks()[itemNo-1]:null;
+    box.className='item-result show';
+    if(!task){hideItemJumpNavigator();box.classList.add('error');box.innerHTML='請輸入點點圖中存在的項次（1～'+orderedTasks().length+'）。';return;}
+    const dates=[];
+    Object.entries(latestPlan.days).forEach(([date,day])=>day.tasks.filter(entry=>entry.task===task).forEach(entry=>dates.push({date,entry})));
+    if(!dates.length){hideItemJumpNavigator();box.classList.add('error');box.innerHTML=`<b>項次 ${itemNo}｜${task.cycle}｜${task.name}</b><br>全年目前沒有安排日期。`;return;}
+    const monthly=new Map();
+    dates.forEach(({date,entry})=>{const d=dateFromIso(date),month=d.getMonth()+1,label=`${d.getDate()}日${entry.deferred?'（順延）':''}${entry.overtime?'（超出目標）':''}`;if(!monthly.has(month))monthly.set(month,[]);monthly.get(month).push(label);});
+    const dateText=[...monthly.entries()].map(([month,days])=>`${month}月：${days.join('、')}`).join('；　');
+    showItemJumpNavigator(task,itemNo,dates);
+    box.classList.remove('error');box.innerHTML=`<b>項次 ${itemNo}｜${task.cycle}｜${task.name}</b><br>全年共安排 ${dates.length} 次：${dateText}<br><span class="sub">右下浮動工具會依日期順序逐筆跳轉；工具本身可拖曳，捲動網頁時不會消失。</span>`;
+  }
+  let activeHistoryRange=null;
+  let activeLoadedArchive=null;
+  // 改版後不讀取舊版可能在無年度行事曆下產生的草案。
+  const archiveStorageKey='maintenance.calendarDayPlanArchive.v6';
+  let annualPlanArchive={};
+  function loadPlanArchive(){
+    try{const saved=JSON.parse(localStorage.getItem(archiveStorageKey)||'{}');annualPlanArchive=saved&&typeof saved==='object'?saved:{ };}catch(e){annualPlanArchive={};}
+  }
+  function savePlanArchive(){try{localStorage.setItem(archiveStorageKey,JSON.stringify(annualPlanArchive));}catch(e){/* 示範版儲存失敗時，仍保留目前畫面中的計畫 */}}
+  function copyPlan(plan){return JSON.parse(JSON.stringify(plan));}
+  function saveCurrentPlanToArchive(status,historyLabel=''){
+    annualPlanArchive[String(year)]={year,status,historyLabel,plan:copyPlan(latestPlan)};
+    savePlanArchive();
+  }
+  function restorePlan(snapshot){
+    const plan=copyPlan(snapshot.plan);
+    Object.values(plan.days||{}).forEach(day=>(day.tasks||[]).forEach(entry=>{if(entry.task?.name&&lookup[entry.task.name])entry.task=lookup[entry.task.name];}));
+    return plan;
+  }
+  function rocYear(targetYear){return targetYear-1911;}
+  function dateInputToLocal(value){
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(value||''))return null;
+    const [y,m,d]=value.split('-').map(Number),date=new Date(y,m-1,d);
+    return date.getFullYear()===y&&date.getMonth()===m-1&&date.getDate()===d?date:null;
+  }
+  function formatRocDate(date){return `${date.getFullYear()-1911}/${date.getMonth()+1}/${date.getDate()}`;}
+  function describeHistoryRange(range){return `${formatRocDate(range.start)} ～ ${formatRocDate(range.end)}`;}
+  function getSelectedHistoryRange(){
+    const mode=document.querySelector('#historyMode').value,end=dateInputToLocal(document.querySelector('#historyEnd').value);
+    if(!end)return {error:'請先填入有效的資料截止日。'};
+    let start;
+    if(mode==='custom'){
+      start=dateInputToLocal(document.querySelector('#historyStart').value);
+      if(!start)return {error:'選擇「自訂起訖日」時，請填入有效的開始日。'};
+    }else{
+      const months=Number(mode);
+      start=new Date(end.getFullYear(),end.getMonth()-months+1,1);
+    }
+    if(start>end)return {error:'實績資料的開始日不能晚於截止日。'};
+    return {start,end,mode};
+  }
+  function updateGeneratorPreview(){
+    const mode=document.querySelector('#historyMode').value,target=Number(document.querySelector('#targetRocYear').value),startWrap=document.querySelector('#historyStartWrap'),preview=document.querySelector('#historyPreview'),button=document.querySelector('#generateYear');
+    startWrap.classList.toggle('hidden',mode!=='custom');
+    const targetYear=target+1911,validTarget=Number.isInteger(target)&&target>0,calendarReady=calendarDataReady&&validTarget&&hasOfficialCalendar(targetYear);
+    button.disabled=!calendarReady;
+    button.textContent=!validTarget?'請填入要生成的年度':calendarReady?`生成 ${target} 年草案`:`${target} 年行事曆未匯入`;
+    if(validTarget&&!calendarReady){preview.className='history-preview error';preview.textContent=`尚未匯入 ${target} 年官方辦公日曆表，系統不會生成只避開六、日的錯誤計畫。匯入該年度官方紅休日後才能生成。`;return;}
+    const range=getSelectedHistoryRange();
+    if(range.error){preview.className='history-preview error';preview.textContent=range.error;return;}
+    preview.className='history-preview';
+    preview.innerHTML=`<b>將採用的實績期間：${describeHistoryRange(range)}</b>。目前尚未匯入現場完成紀錄；本次草案會先使用既有主檔的標準工時與週期。`;
+  }
+  function updateYearPresentation(){
+    const roc=rocYear(year),isBase=year===baseYear&&!activeHistoryRange&&!activeLoadedArchive;
+    const historyNote=activeLoadedArchive?`已讀取已保存的 ${roc} 年計畫：${activeLoadedArchive.status}`:activeHistoryRange?`實績依據：${describeHistoryRange(activeHistoryRange)}；尚未匯入實績，暫採主檔標準工時`:'以現有預設資料排程';
+    document.title=`${roc}年度｜每日保養自動排程`;
+    document.querySelector('#planTitle').textContent=`${roc}年度｜每日保養自動排程${isBase?'':'（草案）'}`;
+    document.querySelector('#planSubtitle').textContent=`摩天大樓・${roc} 年${isBase?'標準計畫':'草案'}｜依全年實際日期安排每日工作`;
+    document.querySelector('#activePlanYear').textContent=`目前：${roc} 年${isBase?'標準計畫':'草案'}`;
+    document.querySelector('#planYearNote').textContent=historyNote;
+    const previous=document.querySelector('#viewPreviousPlan'),previousRoc=roc-1,hasPrevious=Boolean(annualPlanArchive[String(year-1)]);
+    previous.textContent=`查看 ${previousRoc} 年計畫`;previous.disabled=!hasPrevious;
+    const replanButton=document.querySelector('#replan');replanButton.disabled=Boolean(activeLoadedArchive);replanButton.textContent=activeLoadedArchive?'已讀取保存計畫':'重新排程';replanButton.title=activeLoadedArchive?'上一年度計畫僅供讀取；不會重新排程。':'';
+    const holidayNote=holidays.size?`${roc} 年已套用官方休假 ${holidays.size} 天。`:`${roc} 年假日資料尚未接入行事曆模組。`;
+    document.querySelector('#calendarRuleNote').textContent=`排程範圍為 1/1 至 12/31。日保養排在每個可工作日；週保養以週日到週六為一週；月、季、半年與年保養依曆期安排。六、日不排保養；${holidayNote} 查詢項次後，會自動切換到該日期並以淡色提示標示。`;
+  }
+  function refreshPlan(reason='replan'){
+    if(!calendarDataReady||!hasOfficialCalendar(year)){
+      document.querySelector('#workOrderSync').textContent='官方日曆尚未載入完成，暫不重新排程。';return;
+    }
+    latestPlan=arrange();render(latestPlan);
+    const panel=document.querySelector('#controlPanel');panel.classList.remove('flash');void panel.offsetWidth;panel.classList.add('flash');
+    if(document.querySelector('#itemNo').value)findItem();
+    publishAutomationPlan(reason);
+  }
+  function createSelectedYearDraft(){
+    const targetRoc=Number(document.querySelector('#targetRocYear').value),range=getSelectedHistoryRange(),preview=document.querySelector('#historyPreview');
+    if(!Number.isInteger(targetRoc)||targetRoc<=0){preview.className='history-preview error';preview.textContent='請填入有效的民國年度。';return;}
+    if(!calendarDataReady){preview.className='history-preview error';preview.textContent='官方日曆尚未載入完成，暫不生成草案。';return;}
+    if(!hasOfficialCalendar(targetRoc+1911)){preview.className='history-preview error';preview.textContent=`尚未匯入 ${targetRoc} 年官方辦公日曆表；為避免排到紅休，系統不會變更目前的 ${rocYear(year)} 年計畫。`;return;}
+    if(range.error){preview.className='history-preview error';preview.textContent=range.error;return;}
+    activeHistoryRange=range;activeLoadedArchive=null;buildYearCalendar(targetRoc+1911);refreshPlan();saveCurrentPlanToArchive('草案',describeHistoryRange(range));updateYearPresentation();
+    preview.className='history-preview';preview.innerHTML=`<b>${targetRoc} 年草案已生成。</b> 使用的實績期間為 ${describeHistoryRange(range)}；目前尚未匯入現場完成紀錄，因此仍採主檔標準工時與週期。`;
+  }
+  function viewPreviousPlan(){
+    const previousYear=year-1,snapshot=annualPlanArchive[String(previousYear)],preview=document.querySelector('#historyPreview');
+    if(!snapshot?.plan){preview.className='history-preview error';preview.textContent=`找不到 ${rocYear(previousYear)} 年已保存的計畫，無法讀取或重新生成。`;return;}
+    buildYearCalendar(previousYear);latestPlan=restorePlan(snapshot);activeHistoryRange=null;activeLoadedArchive=snapshot;updateYearPresentation();render(latestPlan);
+    preview.className='history-preview';preview.innerHTML=`<b>已讀取 ${rocYear(previousYear)} 年已保存計畫。</b> 此畫面直接顯示當時保存的安排，不會重新排程或套用目前輸入值。`;
+  }
+  let replanNoticeTimer;
+  function replan(){
+    const button=document.querySelector('#replan');
+    if(button.disabled||activeLoadedArchive)return;
+    if(!calendarDataReady||!hasOfficialCalendar(year)){
+      document.querySelector('#workOrderSync').textContent='官方日曆尚未載入完成，暫不重新排程。';return;
+    }
+    button.disabled=true;button.classList.remove('is-done');button.classList.add('is-working');button.textContent='重新安排中…';
+    window.setTimeout(()=>{
+      refreshPlan();
+      button.disabled=false;button.classList.remove('is-working');button.classList.add('is-done');button.textContent='已完成 ✓';
+      window.clearTimeout(replanNoticeTimer);replanNoticeTimer=window.setTimeout(()=>{button.classList.remove('is-done');button.textContent='重新排程';},2200);
+    },30);
+  }
+  const savedStaff=localStorage.getItem('maintenance.staff'),savedHours=localStorage.getItem('maintenance.dailyHours');
+  if(savedStaff)document.querySelector('#staff').value=savedStaff;if(savedHours)document.querySelector('#dailyHours').value=savedHours;
+  loadPlanArchive();
+  const integratedDraft=window.DISPATCH_MAINTENANCE_PLAN_115;
+  if(integratedDraft?.year===2026&&integratedDraft.plan){
+    annualPlanArchive['2026']=copyPlan(integratedDraft);
+    savePlanArchive();
+  }
+  const requestedYear=Number(new URLSearchParams(location.search).get('year'));
+  const useIntegratedDraft=integratedDraft?.year===requestedYear&&integratedDraft.plan;
+  buildYearCalendar(useIntegratedDraft?requestedYear:baseYear);
+  if(useIntegratedDraft){
+    document.querySelector('#staff').value=integratedDraft.plan.staff;
+    document.querySelector('#dailyHours').value=integratedDraft.plan.maxPerPerson;
+  }
+  latestPlan=useIntegratedDraft?restorePlan(integratedDraft):arrange();
+  if(!annualPlanArchive[String(year)])saveCurrentPlanToArchive(year===baseYear?'標準計畫':'草案');
+  if(year===new Date().getFullYear())visibleMonth=new Date().getMonth();
+  updateYearPresentation();render(latestPlan);
+  setupItemJumpNavigator();
+  document.querySelector('#backToTop').addEventListener('click',()=>window.scrollTo({top:0,behavior:'smooth'}));
+  document.querySelector('#replan').addEventListener('click',replan);
+  document.querySelector('#generateYear').addEventListener('click',createSelectedYearDraft);
+  document.querySelector('#viewPreviousPlan').addEventListener('click',viewPreviousPlan);
+  document.querySelector('#targetRocYear').addEventListener('input',updateGeneratorPreview);
+  document.querySelector('#historyMode').addEventListener('change',updateGeneratorPreview);
+  document.querySelector('#historyEnd').addEventListener('change',updateGeneratorPreview);
+  document.querySelector('#historyStart').addEventListener('change',updateGeneratorPreview);
+  document.querySelector('#findItem').addEventListener('click',findItem);
+  document.querySelectorAll('input').forEach(input=>input.addEventListener('keydown',e=>{if(e.key==='Enter'){if(input.id==='itemNo')findItem();else if(['targetRocYear','historyEnd','historyStart'].includes(input.id))createSelectedYearDraft();else replan();}}));
+  updateGeneratorPreview();
+  function activateOfficialCalendars(calendars){
+    window.DispatchCalendar.apply(calendars,holidaysByYear);
+    // 開站時自動使用該年度，未來不用每年修改 baseYear 常數。
+    if(!activeLoadedArchive&&calendars.some(calendar=>calendar.year===requestedYear)){
+      buildYearCalendar(requestedYear);
+    }else buildYearCalendar(year);
+    calendarDataReady=calendars.some(calendar=>calendar.year===year);
+    updateYearPresentation();updateGeneratorPreview();
+  }
+  function publishAutomationPlan(reason){
+    if(window.parent===window||activeLoadedArchive||!calendarDataReady)return;
+    window.parent.postMessage({source:'maintenance-automation',year,reason,
+      days:Object.values(latestPlan.days),holidays:[...holidays],
+      items:tasks.map(task=>({...task}))},location.origin==='null'?'*':location.origin);
+    const note=document.querySelector('#workOrderSync');
+    note.textContent='正在同步工單…';note.className='history-preview';
+  }
+  window.addEventListener('message',event=>{
+    if(event.source!==window.parent||(location.origin!=='null'&&event.origin!==location.origin))return;
+    const message=event.data||{};
+    if(message.source==='maintenance-automation-config'){
+      if(Number.isInteger(message.staffCount)&&message.staffCount>0){
+        activateOfficialCalendars(message.calendars||[]);
+        document.querySelector('#staff').value=message.staffCount;
+        refreshPlan('load');
+      }else{
+        document.querySelector('#workOrderSync').textContent=message.message||'沒有可自動分派的人員，尚未同步工單。';
+      }
+    }
+    if(message.source==='maintenance-automation-result'){
+      const note=document.querySelector('#workOrderSync');
+      note.textContent=message.message;note.className='history-preview'+(message.success?'':' error');
+    }
+  });
+  if(window.parent!==window)window.parent.postMessage({source:'maintenance-automation-ready'},location.origin==='null'?'*':location.origin);
+  else window.DispatchCalendar.load().then(calendars=>{
+    activateOfficialCalendars(calendars);
+    if(calendarDataReady)refreshPlan('load');
+  }).catch(error=>{
+    document.querySelector('#workOrderSync').textContent=error.message;
+    document.querySelector('#workOrderSync').className='history-preview error';
+  });
+</script>
+</body>
+</html>

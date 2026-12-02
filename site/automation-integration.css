@@ -1,0 +1,31 @@
+/* 嵌入派工平台的響應式補強，與排程演算法分開維護。 */
+.wrap,.panel,.month,.monthly-calendar,.matrix-card { min-width:0; max-width:100%; }
+.title>div,.calendar-toolbar>div,.matrix-toolbar>div { min-width:0; }
+.calendar-toolbar,.calendar-controls,.matrix-toolbar { flex-wrap:wrap; }
+.master,.matrix-scroll,.calendar-scroll { max-width:100%; overscroll-behavior-x:contain; }
+.hint,.history-preview,.item-result,.foot { overflow-wrap:anywhere; }
+.calendar-day.weekend .calendar-date>span:first-child,
+.calendar-day.holiday .calendar-date>span:first-child { color:#c43737; }
+@media(max-width:760px) {
+  .top { padding:16px 12px; } .title { align-items:flex-start; } .title-mark { flex-shrink:0; }
+  .top h1 { font-size:20px; overflow-wrap:anywhere; } .top p { overflow-wrap:anywhere; }
+  .wrap { padding:10px; } .panel { padding:12px; }
+  .controls { gap:12px; align-items:stretch; }
+  .controls>.field,.controls>.year-state { width:100%; min-width:0; }
+  .controls input,.annual-generator select { width:100%; min-width:0; font-size:16px; }
+  button,select,input { min-height:44px; } button { white-space:normal; }
+  .controls>button,.annual-generator>button { flex:1 1 140px; }
+  .stats { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .stat,.generator-heading { min-width:0; overflow-wrap:anywhere; }
+  .annual-generator { padding:12px; gap:12px; }
+  .calendar-toolbar,.matrix-toolbar { gap:10px; }
+  .calendar-controls { width:100%; justify-content:space-between; }
+  .calendar-title-select { max-width:100%; font-size:17px; }
+  .item-jump-navigator { max-height:70dvh; overflow-y:auto; }
+  .task { flex-wrap:wrap; } .task .text { min-width:0; overflow-wrap:anywhere; }
+  .dot-matrix th:nth-child(-n+3),.dot-matrix td:nth-child(-n+3) { position:static; }
+  .dot-matrix thead th { position:sticky; top:0; }
+}
+@media(max-width:359px) {
+  .stats { grid-template-columns:minmax(0,1fr); } .title-mark { display:none; }
+}
