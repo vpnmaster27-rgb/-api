@@ -1,0 +1,64 @@
+import { Router } from 'express';
+import { withDb,withDispatchTransaction } from '../db.js';
+import { requireSession } from '../authSessions.js';
+import { ownsRepair,repairStatus,repairError,changeRepairStatus,pauseRepairClock } from '../repairTasks.js';
+
+export const emergenciesRouter=Router();
+emergenciesRouter.use('/emergencies',requireSession);
+const run=fn=>async(req,res,next)=>{try{await fn(req,res);}catch(error){if(error.status)res.status(error.status).json({message:error.message});else next(error);}};
+const taskFrom=row=>({...row.payload,revision:row.revision});
+const uuid=id=>{
+  const value=String(id).replace(/^emergency-/,'');
+  if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value))repairError(400,'案件識別碼不正確');
+  return value;
+};
+emergenciesRouter.get('/emergencies',run(async(req,res)=>{
+  const rows=await withDb(c=>c.query(`SELECT payload,revision FROM public.emergency_tasks
+    WHERE $1::boolean OR payload->>'assignedToId'=$2 ORDER BY updated_at DESC,id`,[req.authUser.supervisor===true,String(req.authUser.account)]));
+  res.set('Cache-Control','no-store').json({tasks:rows.map(taskFrom)});
+}));
+
+async function mutate(req,transfer){
+  const id=uuid(req.params.id);
+  return withDispatchTransaction(async conn=>{
+    const [row]=await conn.query('SELECT payload,revision FROM public.emergency_tasks WHERE id=$1 FOR UPDATE',[id]);
+    if(!row)repairError(404,'找不到此緊急異常案件');
+    const previous=taskFrom(row),user=req.authUser;
+    if(!(ownsRepair(previous,user)||(transfer&&user.supervisor)))repairError(403,'此案件不屬於目前帳號，或沒有分派權限');
+    if(Number(req.body?.revision)!==previous.revision)repairError(409,'案件已更新，請重新整理');
+    if(repairStatus(previous)==='done')repairError(409,'已完成案件不能再次變更');
+    const now=Date.now();let next;
+    if(transfer){
+      if(repairStatus(previous)==='unassigned'&&!user.supervisor)repairError(403,'只有主管可分派');
+      const account=Number(req.body?.account);
+      if(!Number.isSafeInteger(account))repairError(400,'請選擇有效的處理人');
+      const [person]=await conn.query('SELECT account,username,is_present FROM public.users WHERE account=$1',[account]);
+      if(!person)repairError(400,'找不到指定處理人');
+      if(person.is_present!==true)repairError(409,'指定處理人目前未出勤，請重新選擇');
+      if(String(previous.assignedToId)===String(account))repairError(400,'案件已在該人員身上');
+      const stopped=pauseRepairClock(previous,now);
+      next={...previous,assignedToId:Number(person.account),assignedTo:person.username,assignedBy:user.username,
+        transferredFrom:previous.assignedTo||'主管未分派',transferredAt:now,transferredBy:user.username,
+        status:'todo',mobileStatus:'todo',acceptedAt:null,completedAt:null,timingId:null,pausedMs:0,pausedAt:null,
+        timingSegments:[...(previous.timingSegments||[]),...(previous.acceptedAt?[{account:previous.assignedToId,name:previous.assignedTo,startedAt:previous.acceptedAt,endedAt:now,pausedMs:stopped.pausedMs}]:[])]};
+    }else next=changeRepairStatus(previous,req.body?.status,now);
+    next.revision=previous.revision+1;
+    next.timeline=[...(previous.timeline||[]),{time:now,text:transfer?
+      `任務轉移：${previous.assignedTo||'主管未分派'} → ${next.assignedTo}（操作人：${user.username}）`:
+      `${user.username}：${({'waiting_upload':'接取／處理中',parts:'待料',done:'標記完成'})[repairStatus(next)]||repairStatus(next)}`}];
+    if(previous.acceptedAt||next.acceptedAt){
+      const timing=transfer?previous:next;
+      const paused=Number(timing.pausedMs||0)+(transfer&&timing.pausedAt?Math.max(0,now-timing.pausedAt):0);
+      const timingId=timing.timingId||`emergency-server-${previous.id}-${previous.assignedToId}-${previous.acceptedAt}`;
+      await conn.query(`INSERT INTO public.task_work_times(id,task_id,task_title,task_kind,account,employee_name,started_at,completed_at,revision,status,paused_ms,paused_at)
+        VALUES($1,$2,$3,'nonroutine',$4,$5,$6,$7,$8,$9,$10,$11)
+        ON CONFLICT(id) DO UPDATE SET completed_at=EXCLUDED.completed_at,revision=EXCLUDED.revision,status=EXCLUDED.status,paused_ms=EXCLUDED.paused_ms,paused_at=EXCLUDED.paused_at,received_at=now()`,
+      [timingId,previous.id,previous.title,previous.assignedToId,previous.assignedTo,Number(timing.acceptedAt),transfer?now:next.completedAt,next.revision,transfer?'transferred':repairStatus(next),paused,transfer?null:next.pausedAt||null]);
+    }
+    const status=({unassigned:'UNASSIGNED',todo:'ASSIGNED',waiting_upload:'IN_PROGRESS',uploaded:'IN_PROGRESS',parts:'PARTS',done:'DONE'})[repairStatus(next)];
+    await conn.query('UPDATE public.emergency_tasks SET payload=$1,revision=$2,updated_at=$3,status=$4 WHERE id=$5',[JSON.stringify(next),next.revision,now,status,id]);
+    return next;
+  });
+}
+emergenciesRouter.post('/emergencies/:id/transfer',run(async(req,res)=>res.json({task:await mutate(req,true)})));
+emergenciesRouter.post('/emergencies/:id/status',run(async(req,res)=>res.json({task:await mutate(req,false)})));

@@ -599,6 +599,7 @@
 
   /* ---------- 導覽 ---------- */
   const NAV = [
+    { id: "emergencies", label: "緊急異常", ico: "🚨" },
     { id: "dashboard", label: "總覽", ico: "📊" },
     { id: "workorders", label: "工單管理", ico: "📋" },
     { id: "kanban", label: "派工看板", ico: "🗂️" },
@@ -608,6 +609,7 @@
     { id: "rules", label: "自動化規則", ico: "⚙️" },
   ];
   const VIEW_TITLES = {
+    emergencies: "緊急異常任務",
     dashboard: "營運總覽", workorders: "工單管理", kanban: "派工看板",
     schedule: "維修行事曆", technicians: "人員名冊",
     reports: "報表分析", rules: "自動化規則",
@@ -635,6 +637,7 @@
     renderShell();
     const view = state.view;
     const renderers = {
+      emergencies: () => window.EmergencyPanel.mount($("#main"),{apiBase:API_BASE}),
       dashboard: renderDashboard,
       workorders: renderWorkOrders,
       kanban: renderKanban,

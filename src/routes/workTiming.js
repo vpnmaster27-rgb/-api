@@ -52,6 +52,8 @@ workTimingRouter.get('/reports/task-durations',async(_req,res,next)=>{
       const people=await conn.query('SELECT account,username FROM public.users ORDER BY id');
       const catalog=(await conn.query('SELECT payload FROM public.work_orders')).flatMap(row=>{try{return [JSON.parse(row.payload)];}catch{return [];}});
       const repairs=await conn.query('SELECT payload FROM public.repair_tasks');
+      const emergencies=await conn.query('SELECT payload FROM public.emergency_tasks');
+      for(const row of emergencies)catalog.push(row.payload);
       for(const row of repairs){try{catalog.push(typeof row.payload==='string'?JSON.parse(row.payload):row.payload);}catch{/* Ignore unreadable historical payloads. */}}
       const records=await conn.query('SELECT * FROM public.task_work_times');
       return summarizeTiming(catalog,people,records);

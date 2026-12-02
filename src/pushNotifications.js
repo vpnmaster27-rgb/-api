@@ -14,7 +14,7 @@ export async function queueUserNotification(conn, userId, title, body, taskId = 
 export async function runPushCycle() {
   await withDispatchTransaction(async conn => {
     const rows = await conn.query('SELECT id,payload FROM public.work_orders');
-    const users = await conn.query('SELECT id,account,username FROM public.users');
+    const users = await conn.query('SELECT id,account,username,supervisor FROM public.users');
     const state = new Map((await conn.query('SELECT task_id,signature FROM public.app_notification_state')).map(row=>[row.task_id,row.signature]));
     for (const row of rows) {
       let task;
@@ -28,6 +28,15 @@ export async function runPushCycle() {
         : task.technicianId ? users.find(u => String(u.id) === String(task.technicianId))
           : users.find(u => u.username === (task.assignedTo || task.technicianName));
       if (person) await queueUserNotification(conn, person.id, '新任務通知', `${person.username}，您有新的指派任務：${task.title || '請查看任務清單'}`, row.id);
+    }
+    const emergencies=await conn.query('SELECT payload FROM public.emergency_tasks');
+    for(const row of emergencies){
+      const task=row.payload,sig=signature(task);
+      if(state.get(task.id)===sig)continue;
+      await conn.query('INSERT INTO public.app_notification_state(task_id,signature) VALUES($1,$2) ON CONFLICT(task_id) DO UPDATE SET signature=EXCLUDED.signature',[task.id,sig]);
+      if(task.status==='done')continue;
+      const recipients=task.mobileStatus==='unassigned'?users.filter(user=>user.supervisor):users.filter(user=>String(user.account)===String(task.assignedToId));
+      for(const person of recipients)await queueUserNotification(conn,person.id,'緊急異常任務通知',task.mobileStatus==='unassigned'?`新的外部異常待分派：${task.title}`:`${person.username}，您有新的緊急異常任務：${task.title}`,task.id);
     }
     const deliveries = await conn.query(`SELECT p.*,n.user_id,n.title,n.body,n.task_id,d.last_user_id,d.enabled,d.push_token AS current_token
       FROM public.app_push_deliveries p JOIN public.app_notifications n ON n.id=p.notification_id
