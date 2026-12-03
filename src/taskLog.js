@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { TASK_TIME_ZONE } from './taskDates.js';
 
@@ -56,7 +57,7 @@ export function safeSegment(name) {
 }
 
 export function logRoot() {
-  return path.resolve(process.env.TASK_LOG_DIR ?? './log');
+  return path.resolve(process.env.TASK_LOG_DIR ?? fileURLToPath(new URL('../log',import.meta.url)));
 }
 
 /** log/大樓/yyyy-mm-大樓.txt */
@@ -70,7 +71,7 @@ function durationText(startedAt, completedAt, pausedMs) {
   const start = Number(startedAt) || 0;
   const end = Number(completedAt) || 0;
   if (!start || !end || end < start) return null;
-  const minutes = Math.max(0, Math.round((end - start - (Number(pausedMs) || 0)) / 60000));
+  const minutes = Math.max(0, Math.ceil((end - start - (Number(pausedMs) || 0)) / 60000));
   return `${minutes} 分`;
 }
 
@@ -97,7 +98,8 @@ export function appendTaskLog(entry) {
     const uploadedAt = Number(entry?.uploadedAt) || Date.now();
     const building = buildingOf(entry?.task);
     const { monthKey, file } = logFileFor(building, uploadedAt);
-    const line = formatTaskLogLine({ ...entry, uploadedAt });
+    const marker = entry.recordId ? ` ｜ 紀錄ID：${entry.recordId}` : '';
+    const line = formatTaskLogLine({ ...entry, uploadedAt }) + marker;
     try {
       await mkdir(path.dirname(file), { recursive: true });
       let content = null;
@@ -107,7 +109,13 @@ export function appendTaskLog(entry) {
         content = null;
       }
       // 同一筆重複觸發（例如補跑或重送）不重複寫入
-      if (content !== null && content.includes(line)) return;
+      if (content !== null && marker && content.includes(marker+'\n')) {
+        const lines=content.split('\n');
+        const index=lines.findIndex(value=>value.endsWith(marker));
+        if(lines[index]!==line){lines[index]=line;await writeFile(file,lines.join('\n'),'utf8');}
+        return;
+      }
+      if (content !== null && !marker && content.includes(line)) return;
       // 新檔案先寫一行表頭，方便人工辨識是哪棟、哪個月
       if (content === null) {
         await writeFile(file, `# ${building}　${monthKey} 任務處理紀錄（每筆一行）\n`, 'utf8');

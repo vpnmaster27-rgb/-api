@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { withDb, withDispatchTransaction } from '../db.js';
 import { requireSession } from '../authSessions.js';
 import { taskKind,validateTiming,summarizeTiming } from '../workTiming.js';
-import { appendTaskLog } from '../taskLog.js';
+import { syncCompletedTaskLogs } from '../taskLogSync.js';
 import { takeOverWorkOrder } from '../supervisorTakeover.js';
 
 export const workTimingRouter=Router();
@@ -126,7 +126,7 @@ workTimingRouter.post('/work-times/sync',requireSession,async(req,res,next)=>{
       return {acknowledgements:acks,rejections:rejects,logs};
     });
     // 交易成功後才寫檔，rollback 掉的資料不會留下 log。
-    for(const entry of logs)void appendTaskLog(entry);
+    if(logs.length)await syncCompletedTaskLogs();
     res.json({acknowledgements,rejections});
   }catch(error){if(error.status)return res.status(error.status).json({message:error.message});next(error);}
 });

@@ -6,7 +6,7 @@ import { withDb, withDispatchTransaction } from '../db.js';
 import { taipeiDateKey, taskStartDateKey, taskDeadlineAt, taipeiTimeIsPastDispatch } from '../taskDates.js';
 import { rotateScheduledTasks } from '../rotationDispatch.js';
 import { hydrateAssetTasks,loadAssetCatalog,persistTaskAssets } from '../taskAssets.js';
-import { appendTaskLog } from '../taskLog.js';
+import { syncCompletedTaskLogs } from '../taskLogSync.js';
 
 export const tasksRouter = Router();
 
@@ -227,7 +227,7 @@ tasksRouter.post('/tasks/sync', async (req, res, next) => {
       await rotateScheduledTasks(conn, taipeiDateKey(), taipeiTimeIsPastDispatch());
     });
     // 交易成功後才寫檔
-    for (const entry of completions) void appendTaskLog(entry);
+    if (completions.length) await syncCompletedTaskLogs();
     res.json({ saved: tasks.length, deleted: deletedIds.length });
   } catch (err) { next(err); }
 });
@@ -277,7 +277,7 @@ tasksRouter.put('/tasks/:id', async (req, res, next) => {
     const dispatchedTask = withoutFormData(markForToday(task));
     const completions = [];
     const savedTask=await withDispatchTransaction((conn) => upsertTask(conn, dispatchedTask, undefined, completions));
-    for (const entry of completions) void appendTaskLog(entry);
+    if (completions.length) await syncCompletedTaskLogs();
     res.set('Cache-Control', 'no-store');
     res.json({ task: savedTask });
   } catch (err) { next(err); }

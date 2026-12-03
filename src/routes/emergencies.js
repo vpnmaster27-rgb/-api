@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { withDb,withDispatchTransaction } from '../db.js';
 import { requireSession } from '../authSessions.js';
+import { syncCompletedTaskLogs } from '../taskLogSync.js';
 import { ownsRepair,repairStatus,repairError,changeRepairStatus,pauseRepairClock } from '../repairTasks.js';
 
 export const emergenciesRouter=Router();
@@ -22,7 +23,7 @@ emergenciesRouter.get('/emergencies',run(async(req,res)=>{
 
 async function mutate(req,transfer,claim=false){
   const id=uuid(req.params.id);
-  return withDispatchTransaction(async conn=>{
+  const task=await withDispatchTransaction(async conn=>{
     const [row]=await conn.query('SELECT payload,revision FROM public.emergency_tasks WHERE id=$1 FOR UPDATE',[id]);
     if(!row)repairError(404,'找不到此緊急異常案件');
     const previous=taskFrom(row),user=req.authUser;
@@ -67,6 +68,8 @@ async function mutate(req,transfer,claim=false){
     await conn.query('UPDATE public.emergency_tasks SET payload=$1,revision=$2,updated_at=$3,status=$4 WHERE id=$5',[JSON.stringify(next),next.revision,now,status,id]);
     return next;
   });
+  if(!transfer&&repairStatus(task)==='done')await syncCompletedTaskLogs();
+  return task;
 }
 emergenciesRouter.post('/emergencies/:id/transfer',run(async(req,res)=>res.json({task:await mutate(req,true)})));
 emergenciesRouter.post('/emergencies/:id/status',run(async(req,res)=>res.json({task:await mutate(req,false)})));

@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { withDb, withDispatchTransaction } from '../db.js';
 import { requireSession } from '../authSessions.js';
+import { syncCompletedTaskLogs } from '../taskLogSync.js';
 import { ownsRepair, repairStatus, repairError, checkRepairWrite, changeRepairStatus, transferRepair } from '../repairTasks.js';
 
 export const repairsRouter = Router();
@@ -54,7 +55,7 @@ repairsRouter.post('/repairs/import', run(async (req,res) => {
   res.json({ imported: true, task: ownsRepair(task,req.authUser) || req.authUser.supervisor ? task : null });
 }));
 async function mutate(req, transfer) {
-  return withDispatchTransaction(async conn => {
+  const task=await withDispatchTransaction(async conn => {
     const [row] = await conn.query('SELECT payload,revision FROM public.repair_tasks WHERE id=$1 FOR UPDATE',[req.params.id]);
     if (!row) repairError(404,'找不到此叫修案件');
     const previous = taskFrom(row);
@@ -76,6 +77,8 @@ async function mutate(req, transfer) {
     await conn.query('UPDATE public.repair_tasks SET payload=$1,revision=$2,updated_at=$3 WHERE id=$4',[JSON.stringify(next),next.revision,now,next.id]);
     return next;
   });
+  if(!transfer&&repairStatus(task)==='done')await syncCompletedTaskLogs();
+  return task;
 }
 repairsRouter.post('/repairs/:id/status', run(async(req,res) => res.json({task:await mutate(req,false)})));
 repairsRouter.post('/repairs/:id/transfer', run(async(req,res) => res.json({task:await mutate(req,true)})));
