@@ -3,6 +3,7 @@ import { withDb, withDispatchTransaction } from '../db.js';
 import { requireSession } from '../authSessions.js';
 import { taskKind,validateTiming,summarizeTiming } from '../workTiming.js';
 import { appendTaskLog } from '../taskLog.js';
+import { takeOverWorkOrder } from '../supervisorTakeover.js';
 
 export const workTimingRouter=Router();
 
@@ -50,22 +51,12 @@ function handledBefore(task,user){
  * 之後照正常流程寫入工時，所以報表與工單狀態都會歸到主管身上。
  */
 async function handOverToSupervisor(conn,task,record,user){
-  const time=Number(record.startedAt)||Date.now();
-  const from=task.assignedTo||task.technicianName||'未分派';
-  const next={...task,
-    technicianId:Number(user.id),technicianName:user.username,
-    assignedTo:user.username,assignedToId:Number(user.account),assignedAccount:Number(user.account),
-    assignedBy:`${user.username}（主管接手）`,
-    transferredAt:time,transferredFrom:from,assignmentSource:'supervisor_takeover',
-    acceptedAt:time,
-    status:task.status==='done'?'done':'progress',
-    timeline:[...(task.timeline||[]),{time,text:`主管接手：${from} → ${user.username}（原負責人未完成，由主管接取）`}],
-  };
-  await conn.query('UPDATE public.work_orders SET payload=$1,updated_at=$2 WHERE id=$3',[JSON.stringify(next),Date.now(),task.id]);
-  return next;
+  if(record.status!=='waiting_upload'||record.completedAt!=null)throw statusError(403,'請先接手任務再進行後續處理');
+  return takeOverWorkOrder(conn,task,user,{timingId:record.id,startedAt:record.startedAt});
 }
 
 async function storeRecord(conn,record,user,logs){
+  if(Number(record.account)!==Number(user.account))throw statusError(403,'時間紀錄不屬於目前帳號');
   const [existing]=await conn.query('SELECT * FROM public.task_work_times WHERE id=$1',[record.id]);
   if(existing&&(Number(existing.account)!==Number(record.account)||existing.task_id!==record.taskId||Number(existing.started_at)!==Number(record.startedAt))){
     throw statusError(409,'時間紀錄識別碼衝突');

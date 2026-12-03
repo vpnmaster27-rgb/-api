@@ -36,8 +36,8 @@ test('duplicate client completion cannot extend or double count a server handoff
 });
 test('incomplete and invalid intervals stay excluded; routine reports remain separate',()=>{
   const groups=summarizeTiming([],people,[segment(113046,1000,30,'waiting_upload',{completed_at:null}),
-    segment(113046,1000,-1,'transferred'),segment(115070,1000,10,'transferred',{task_kind:'routine'}),
+    segment(113046,1000,-1,'transferred'),segment(115070,1000,10,'transferred',{task_kind:'routine',task_id:'routine-other'}),
     segment(115070,1000,2,'done',{task_kind:'routine'})]);
-  assert.equal(groups.find(g=>g.kind==='routine').employees.find(e=>e.account===115070).averageMinutes,2);
+  assert.equal(groups.find(g=>g.kind==='routine').employees.find(e=>e.account===115070).averageMinutes,6);
   assert.equal(groups.find(g=>g.kind==='nonroutine').employees[0].count,0);
 });

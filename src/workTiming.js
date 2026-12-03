@@ -24,7 +24,7 @@ export function summarizeTiming(catalog, people, records) {
   for(const [index,row] of records.entries()){
     const task=tasks.get(String(row.task_id)),kind=task?taskKind(task):row.task_kind;
     if(row.started_at==null||row.completed_at==null
-      || !(row.status==='done'||(kind==='nonroutine'&&row.status==='transferred')))continue;
+      || !['done','transferred'].includes(row.status))continue;
     const key=segmentKey(row,index),previous=segments.get(key);
     if(!previous||(row.status==='transferred'&&previous.status!=='transferred')
       ||(row.status===previous.status&&Number(row.revision||0)>Number(previous.revision||0)))segments.set(key,row);

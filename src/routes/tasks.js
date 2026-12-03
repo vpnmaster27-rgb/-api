@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto';
 import { Router } from 'express';
+import { requireSession } from '../authSessions.js';
+import { takeOverWorkOrder } from '../supervisorTakeover.js';
 import { withDb, withDispatchTransaction } from '../db.js';
 import { taipeiDateKey, taskStartDateKey, taskDeadlineAt, taipeiTimeIsPastDispatch } from '../taskDates.js';
 import { rotateScheduledTasks } from '../rotationDispatch.js';
@@ -7,6 +9,28 @@ import { hydrateAssetTasks,loadAssetCatalog,persistTaskAssets } from '../taskAss
 import { appendTaskLog } from '../taskLog.js';
 
 export const tasksRouter = Router();
+
+tasksRouter.post('/tasks/:id/takeover',requireSession,async(req,res,next)=>{
+  try{
+    if(req.authUser.supervisor!==true)return res.status(403).json({message:'只有主管可以接手逾期任務'});
+    const task=await withDispatchTransaction(async conn=>{
+      const [row]=await conn.query('SELECT payload FROM public.work_orders WHERE id=$1 FOR UPDATE',[req.params.id]);
+      if(!row)throw Object.assign(new Error('找不到此工單'),{status:404});
+      const previous=JSON.parse(row.payload);
+      if(String(previous.assignedAccount??previous.assignedToId)===String(req.authUser.account)||previous.assignedTo===req.authUser.username){
+        if(previous.assignmentSource==='supervisor_takeover'&&previous.mobileStatus==='waiting_upload')return previous;
+        throw Object.assign(new Error('任務已在您的帳號，請使用原本操作'),{status:409});
+      }
+      if(req.body?.expectedAssignee!==String(previous.assignedAccount??previous.assignedToId??previous.assignedTo??previous.technicianName??''))throw Object.assign(new Error('任務已轉移，請重新整理後再接手'),{status:409});
+      const updated=await takeOverWorkOrder(conn,previous,req.authUser);
+      await conn.query(`INSERT INTO public.task_work_times(id,task_id,task_title,task_kind,account,employee_name,started_at,completed_at,revision,status,paused_ms)
+        VALUES($1,$2,$3,$4,$5,$6,$7,NULL,1,'waiting_upload',0)`,
+        [updated.timingId,updated.id,updated.title,updated.automationRuleId||updated.cycle?'routine':'nonroutine',req.authUser.account,req.authUser.username,updated.acceptedAt]);
+      return updated;
+    });
+    res.set('Cache-Control','no-store').json({task});
+  }catch(error){if(error.status)return res.status(error.status).json({message:error.message});next(error);}
+});
 
 const validId = (id) => typeof id === 'string' && id.length > 0 && id.length <= 64 && !id.includes('\0');
 const validTask = (task) => task && typeof task === 'object' && !Array.isArray(task)

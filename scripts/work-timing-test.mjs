@@ -22,6 +22,26 @@ function mobile(store,fetcher){
   vm.runInContext(source,context);
   return {...context.api,setTime:t=>{time=t;}};
 }
+
+test('supervisor takeover uses the server segment after an older rejected attempt, including offline restart',async()=>{
+  const store=new Map();
+  const rejected=mobile(store,async(_url,options)=>({ok:true,status:200,json:async()=>({acknowledgements:[],rejections:JSON.parse(options.body).records.map(r=>({id:r.id,status:403,message:'old rejection'}))})}));
+  await rejected.recordTaskTransition({id:'takeover',title:'water'},1,'boss','waiting_upload');
+  await rejected.flushWorkTimes({account:1,token:'token'});
+  const posted=[];
+  const client=mobile(store,async(_url,options)=>{
+    const {records}=JSON.parse(options.body);posted.push(...records);
+    return {ok:true,status:200,json:async()=>({acknowledgements:records.map(r=>({id:r.id,revision:r.revision}))})};
+  });
+  const task={id:'takeover',title:'water',assignedAccount:1,timingId:'server-timer',acceptedAt:90000};
+  await client.recordTaskTransition(task,1,'boss','waiting_upload');
+  client.setTime(150000);
+  await client.recordTaskTransitionAndUpload(task,1,'boss','done',{account:1,token:'token'});
+  assert.equal(posted.length,1);assert.equal(posted[0].id,'server-timer');
+  assert.equal(posted[0].startedAt,90000);assert.equal(posted[0].completedAt,150000);
+  assert.equal(posted[0].revision,2);
+  assert.equal(JSON.parse([...store.values()][0]).records.length,2);
+});
 test('offline timing survives process restart and caches task statuses',async()=>{
   const store=new Map(),posted=[];
   const offline=mobile(store,async()=>{throw Error('offline');});
