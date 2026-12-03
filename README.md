@@ -64,7 +64,31 @@ App 接取任務時將開始時間寫入本機，標記完成時保存結束時�
 
 `POST /api/work-times/sync` 以紀錄 ID 及修訂版去重，防止重試重複計次或舊資料覆蓋完成紀錄。資料存於 `task_work_times`，歷史工單缺少接取時間者不推算處理時間。`GET /api/reports/task-durations` 依例行／非例行、任務名稱及員工聚合；以完整毫秒值先計算平均，再向上取整為分鐘。未有有效完成紀錄者回傳空平均值。
 
-資料庫初始化含 `sql/work-timing.sql`。`node --test scripts/work-timing-test.mjs` 可檢查平均值、離線重啟、自動補傳的帳號隔離與同步期間的修訂衝突。
+資料庫初始化含 `sql/work-timing.sql`。`node scripts/work-timing-test.mjs` 可檢查平均值、離線重啟、自動補傳的帳號隔離、被拒絕紀錄的隔離處理與同步期間的修訂衝突。
+
+## 任務處理紀錄 log
+
+每筆工單「第一次」變成完成時追加一行純文字紀錄，寫在後端本機的 `log/` 目錄（可用 `TASK_LOG_DIR` 覆寫）：
+
+```
+log/<大樓名>/<yyyy-mm>-<大樓名>.txt
+log/摩天大樓/2026-12-摩天大樓.txt
+```
+
+每行固定四個欄位：
+
+```
+[2026-12-03 15:42:10] 任務：水電度數紀錄表 ｜ 處理時間：42 分 ｜ 上傳時間：2026-12-03 15:42:10 ｜ 處理人：陳德銘（112021）
+```
+
+- 大樓名稱取工單的 `propertyName`（自動化保養）或 `building`（叫修／通報），都沒有則歸到 `未分類`。
+- 檔案以台北時區的**上傳時間**決定月份，跨月自動開新檔；新檔第一行是表頭。
+- 處理時間 = 接取～完成的時長，並扣除 `pausedMs`（缺零件暫停）；沒有計時紀錄時寫「未計時」。
+- 兩個寫入點：`POST /api/work-times/sync`（App 工時補傳）與 `POST /api/tasks/sync`、`PUT /api/tasks/:id`（直接回報完成）。兩邊都以「完成狀態由未完成變完成」判定，重送或重複同步不會重複寫入。
+- 寫檔失敗只印 `[task-log]` 錯誤，不影響 API 回應；`log/` 已列入 `.gitignore`。
+- 注意：Render 的檔案系統是暫時的，重新部署或執行個體重啟都會清空 `log/`。要長期保存請掛 Persistent Disk 並把 `TASK_LOG_DIR` 指到該路徑，或改在自有主機執行 API。
+
+`node scripts/task-log-test.mjs` 檢查檔名、分區、欄位格式與重複寫入；`node scripts/work-timing-sync-test.mjs` 連線正式資料庫跑一次端到端驗證（測試資料與 log 會自動清除）。
 
 ## 週期任務輪派
 

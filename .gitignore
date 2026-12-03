@@ -12,3 +12,6 @@ data/*.laccdb
 
 # 探測用暫存腳本
 scripts/_probe*.mjs
+
+# 執行時產生的任務 log（每棟大樓一個資料夾、每月一個 txt）
+log/

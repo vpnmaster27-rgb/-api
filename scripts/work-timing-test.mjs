@@ -9,7 +9,7 @@ test('reports average exact durations, round to minutes once, separate kinds and
   const catalog=[{title:'water',automationRuleId:'maintenance-45-items'},{title:'repair'}];
   const entry=(minutes,extra={})=>({task_kind:'routine',task_title:'water',account:1,employee_name:'A',started_at:1000,completed_at:1000+minutes*60000,status:'done',...extra});
   const groups=summarizeTiming(catalog,people,[entry(30),entry(90),entry(100,{completed_at:null}),entry(100,{started_at:null}),entry(100,{status:'uploaded'}),entry(45,{task_kind:'nonroutine',task_title:'repair'})]);
-  const water=groups.find(g=>g.title==='water');assert.equal(water.employees[0].averageMinutes,60);assert.equal(water.employees[0].count,2);assert.equal(water.employees[1].averageMinutes,null);
+  const water=groups.find(g=>g.title==='water');assert.equal(water.employees[0].averageMinutes,60);assert.equal(water.employees[0].count,2);assert.equal(water.employees.length,1);
   assert.equal(groups.find(g=>g.kind==='nonroutine').employees[0].averageMinutes,45);
   const base={id:'id',taskId:'task',revision:1,status:'done',startedAt:1000,completedAt:2000};
   assert.equal(validateTiming(base),true);assert.equal(validateTiming({...base,completedAt:500}),false);assert.equal(validateTiming({...base,completedAt:null}),false);
@@ -18,7 +18,7 @@ test('reports average exact durations, round to minutes once, separate kinds and
 function mobile(store,fetcher){
   let time=100000,id=0;
   const source=fs.readFileSync(new URL('../../../and/src/services/workTiming.js',import.meta.url),'utf8').replace(/^import .*;\r?\n/gm,'').replaceAll('export ','')+'\nglobalThis.api={recordTaskTransition,cacheTimingTasks,cachedTimingTasks,restoreLocalTimingTasks,flushWorkTimes};';
-  const context=vm.createContext({Platform:{OS:'web'},FileSystem:{},API_BASE_URL:'https://example.test',AppState:{currentState:'active'},randomUUID:()=>`id-${++id}`,Date:{now:()=>time},console:{warn:()=>{}},setTimeout,clearTimeout,AbortController,fetch:fetcher,localStorage:{getItem:k=>store.get(k)||null,setItem:(k,v)=>store.set(k,v)}});
+  const context=vm.createContext({Platform:{OS:'web'},FileSystem:{},API_BASE_URL:'https://example.test',AppState:{currentState:'active'},randomUUID:()=>`id-${++id}`,Date:{now:()=>time},console:{warn:()=>{}},setTimeout,clearTimeout,AbortController,canUseNetwork:async()=>true,fetch:fetcher,localStorage:{getItem:k=>store.get(k)||null,setItem:(k,v)=>store.set(k,v)}});
   vm.runInContext(source,context);
   return {...context.api,setTime:t=>{time=t;}};
 }
@@ -49,4 +49,43 @@ test('ack of a start cannot discard a completion saved during network I/O',async
   client.setTime(200000);await client.recordTaskTransition(task,1,'A','done');respond();await upload;
   const records=JSON.parse([...store.values()][0]).records;
   assert.equal(records[0].dirty,true);assert.equal(records[0].revision,2);
+});
+
+test('a rejected record is quarantined instead of retried forever',async()=>{
+  const store=new Map();let calls=0;
+  const client=mobile(store,async(_url,options)=>{
+    calls+=1;
+    const {records}=JSON.parse(options.body);
+    return {ok:true,status:200,json:async()=>({acknowledgements:[],rejections:records.map(r=>({id:r.id,taskId:r.taskId,status:403,message:'此任務已改派給其他人'}))})};
+  });
+  await client.recordTaskTransition({id:'reassigned',title:'water'},1,'A','waiting_upload');
+  await client.flushWorkTimes({account:1,token:'token'});
+  const saved=JSON.parse([...store.values()][0]).records[0];
+  assert.equal(saved.rejected,true);
+  assert.equal(saved.dirty,false);
+  assert.equal(saved.rejectedReason,'此任務已改派給其他人');
+  // 資料保留、但不再進入下一次上傳佇列
+  assert.equal(saved.taskId,'reassigned');
+  await client.flushWorkTimes({account:1,token:'token'});
+  assert.equal(calls,1);
+});
+
+test('an old server rejecting the whole batch still lets the healthy records through',async()=>{
+  const store=new Map();let batchCalls=0;
+  const client=mobile(store,async(_url,options)=>{
+    const {records}=JSON.parse(options.body);
+    batchCalls+=1;
+    if(records.some(r=>r.taskId==='reassigned'))return {ok:false,status:403,json:async()=>({message:'此任務不屬於目前帳號'})};
+    return {ok:true,status:200,json:async()=>({acknowledgements:records.map(r=>({id:r.id,revision:r.revision}))})};
+  });
+  for(const id of ['healthy-a','reassigned','healthy-b'])await client.recordTaskTransition({id,title:id},1,'A','waiting_upload');
+  await client.flushWorkTimes({account:1,token:'token'});
+  const saved=JSON.parse([...store.values()][0]).records;
+  const byId=id=>saved.find(r=>r.taskId===id);
+  assert.equal(byId('healthy-a').dirty,false);
+  assert.equal(byId('healthy-b').dirty,false);
+  assert.equal(byId('reassigned').dirty,false);
+  assert.equal(byId('reassigned').rejected,true);
+  // 1 次整批 + 3 次逐一隔離，不會無限重試
+  assert.equal(batchCalls,4);
 });

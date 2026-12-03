@@ -2,47 +2,116 @@ import { Router } from 'express';
 import { withDb, withDispatchTransaction } from '../db.js';
 import { requireSession } from '../authSessions.js';
 import { taskKind,validateTiming,summarizeTiming } from '../workTiming.js';
+import { appendTaskLog } from '../taskLog.js';
 
 export const workTimingRouter=Router();
+
+const statusError=(status,message)=>Object.assign(new Error(message),{status});
+
+/** 叫修／通報單的資料在獨立資料表，補查一次才能取得大樓名稱 */
+async function resolveLogTask(conn,record,task){
+  if(task)return task;
+  const table=String(record.taskId).startsWith('emergency-')?'public.emergency_tasks':'public.repair_tasks';
+  try{
+    const [row]=await conn.query(`SELECT payload FROM ${table} WHERE id=$1`,[record.taskId]);
+    return row?JSON.parse(row.payload):null;
+  }catch{return null;}
+}
+
+
+/**
+ * 判斷這筆時間紀錄是不是「目前」的負責人。
+ * transferredFrom / timeline 的「任務轉移」是舊負責人仍可補傳的例外。
+ */
+function ownership(task,record,user){
+  if(!task)return {owner:false,priorOwner:false};
+  const owner=Number(task.assignedAccount||task.assignedToId)===Number(record.account)
+    || task.technicianName===user.username || task.assignedTo===user.username;
+  const startedAt=Number(record.startedAt)||0;
+  const priorOwner=startedAt>0&&(
+    (task.transferredFrom===user.username&&startedAt<=Number(task.transferredAt))
+    || (task.timeline||[]).some(event=>String(event?.text||'').startsWith(`任務轉移：${user.username} →`)&&startedAt<=Number(event?.time))
+  );
+  return {owner,priorOwner};
+}
+
+/**
+ * 自動輪派／出勤轉交會直接改寫 assignedAccount，卻不會設定 transferredFrom。
+ * 因此只要工單軌跡看得到這個人，就視為他確實處理過：
+ * 允許把時間紀錄存進資料庫（歷史事實，供工時報表使用），
+ * 但不會讓他改動工單狀態。
+ */
+function handledBefore(task,user){
+  return Boolean(task)&&(task.timeline||[]).some(event=>String(event?.text||event||'').includes(user.username));
+}
+
+async function storeRecord(conn,record,user,logs){
+  const [existing]=await conn.query('SELECT * FROM public.task_work_times WHERE id=$1',[record.id]);
+  if(existing&&(Number(existing.account)!==Number(record.account)||existing.task_id!==record.taskId||Number(existing.started_at)!==Number(record.startedAt))){
+    throw statusError(409,'時間紀錄識別碼衝突');
+  }
+  const [row]=await conn.query('SELECT payload FROM public.work_orders WHERE id=$1 FOR UPDATE',[record.taskId]);
+  let task=null;
+  try{task=row?JSON.parse(row.payload):null;}catch{task=null;}
+  const title=task?.title||String(record.title||'').trim().slice(0,300);
+  if(!title||(!task&&!/^(repair|emergency)-/.test(record.taskId)))throw statusError(400,'找不到計時任務');
+  const {owner,priorOwner}=ownership(task,record,user);
+  const historical=!owner&&!priorOwner&&!existing&&handledBefore(task,user);
+  if(task&&!owner&&!priorOwner&&!existing&&!historical)throw statusError(403,'此任務已改派給其他人，請聯絡主管');
+  await conn.query(`INSERT INTO public.task_work_times(id,task_id,task_title,task_kind,account,employee_name,started_at,completed_at,revision,status,paused_ms,paused_at)
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) ON CONFLICT(id) DO UPDATE SET completed_at=EXCLUDED.completed_at,revision=EXCLUDED.revision,status=EXCLUDED.status,paused_ms=EXCLUDED.paused_ms,paused_at=EXCLUDED.paused_at,received_at=NOW()
+    WHERE task_work_times.revision<EXCLUDED.revision AND task_work_times.completed_at IS NULL`,
+  [record.id,record.taskId,title,task?taskKind(task):'nonroutine',record.account,user.username,record.startedAt,record.completedAt,record.revision,record.status,record.pausedMs || 0,record.pausedAt || null]);
+  // Only the current owner may move the work order itself; 補傳的歷史紀錄只寫入工時表。
+  if(task&&owner&&(!existing||existing.revision<record.revision)&&!existing?.completed_at){
+    // Never let an older start/upload retry undo a completed work order.
+    if(task.status!=='done'||record.status==='done'){
+      const updated={...task,mobileStatus:record.status,status:record.status==='done'?'done':'progress',
+        acceptedAt:record.startedAt,completedAt:record.completedAt,
+        timeline:[...(task.timeline||[]),{time:record.completedAt||record.startedAt||Date.now(),text:`${user.username}：${record.status==='done'?'標記完成':record.status==='uploaded'?'已上傳':'接取任務'}`} ]};
+      await conn.query('UPDATE public.work_orders SET payload=$1,updated_at=$2 WHERE id=$3',[JSON.stringify(updated),Date.now(),task.id]);
+    }
+  }
+  // 「每筆任務」紀錄：只在這筆工時第一次變成完成時寫一次，重送不會重複。
+  const firstCompletion=record.status==='done'&&Number(record.completedAt)>0
+    &&!Number(existing?.completed_at)&&(!existing||Number(existing.revision)<Number(record.revision));
+  if(firstCompletion&&logs){
+    logs.push({
+      task:await resolveLogTask(conn,record,task)||{title:record.title},
+      startedAt:record.startedAt,completedAt:record.completedAt,
+      handler:user.username,account:user.account,pausedMs:record.pausedMs,
+    });
+  }
+  return historical?{id:record.id,revision:record.revision,historical:true}:{id:record.id,revision:record.revision};
+}
+
 workTimingRouter.get('/work-times/capabilities',requireSession,(_req,res)=>res.json({pauseTiming:true}));
+
 workTimingRouter.post('/work-times/sync',requireSession,async(req,res,next)=>{
-  try {
+  try{
     const records=req.body?.records;
     if(!Array.isArray(records)||records.length>50||!records.every(validateTiming))return res.status(400).json({message:'時間紀錄格式不正確'});
-    const acknowledgements=await withDispatchTransaction(async conn=>{
-      const acks=[];
-      for(const record of records){
-        if(Number(record.account)!==Number(req.authUser.account)) {const e=new Error('時間紀錄帳號不符');e.status=403;throw e;}
-        const [existing]=await conn.query('SELECT * FROM public.task_work_times WHERE id=$1',[record.id]);
-        if(existing&&(Number(existing.account)!==Number(record.account)||existing.task_id!==record.taskId||existing.started_at!==record.startedAt)){const e=new Error('時間紀錄識別碼衝突');e.status=409;throw e;}
-        const [row]=await conn.query('SELECT payload FROM public.work_orders WHERE id=$1 FOR UPDATE',[record.taskId]);
-        const task=row?JSON.parse(row.payload):null;
-        const title=task?.title||String(record.title||'').trim().slice(0,300);
-        if(!title||(!task&&!/^(repair|emergency)-/.test(record.taskId))){const e=new Error('找不到計時任務');e.status=400;throw e;}
-        const owner=task&&(Number(task.assignedAccount||task.assignedToId)===Number(record.account)||task.technicianName===req.authUser.username||task.assignedTo===req.authUser.username);
-        const priorOwner=task&&record.startedAt&&(
-          (task.transferredFrom===req.authUser.username&&record.startedAt<=task.transferredAt)
-          || task.timeline?.some(event=>String(event.text||'').startsWith(`任務轉移：${req.authUser.username} →`)&&record.startedAt<=event.time)
-        );
-        if(task&&!owner&&!priorOwner&&!existing){const e=new Error('此任務不屬於目前帳號');e.status=403;throw e;}
-        await conn.query(`INSERT INTO public.task_work_times(id,task_id,task_title,task_kind,account,employee_name,started_at,completed_at,revision,status,paused_ms,paused_at)
-          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) ON CONFLICT(id) DO UPDATE SET completed_at=EXCLUDED.completed_at,revision=EXCLUDED.revision,status=EXCLUDED.status,paused_ms=EXCLUDED.paused_ms,paused_at=EXCLUDED.paused_at,received_at=NOW()
-          WHERE task_work_times.revision<EXCLUDED.revision AND task_work_times.completed_at IS NULL`,
-        [record.id,record.taskId,title,task?taskKind(task):'nonroutine',record.account,req.authUser.username,record.startedAt,record.completedAt,record.revision,record.status,record.pausedMs || 0,record.pausedAt || null]);
-        if(task&&owner&&(!existing||existing.revision<record.revision)&&!existing?.completed_at){
-          // Never let an older start/upload retry undo a completed work order.
-          if(task.status!=='done'||record.status==='done'){
-            const updated={...task,mobileStatus:record.status,status:record.status==='done'?'done':'progress',
-              acceptedAt:record.startedAt,completedAt:record.completedAt,
-              timeline:[...(task.timeline||[]),{time:record.completedAt||record.startedAt||Date.now(),text:`${req.authUser.username}：${record.status==='done'?'標記完成':record.status==='uploaded'?'已上傳':'接取任務'}`} ]};
-            await conn.query('UPDATE public.work_orders SET payload=$1,updated_at=$2 WHERE id=$3',[JSON.stringify(updated),Date.now(),task.id]);
-          }
+    // 每一筆各自用 SAVEPOINT 隔離：單筆被拒絕時不再讓整批（最多 50 筆）一起失敗。
+    // 舊版是「一筆 403 → 整個交易 ROLLBACK」，導致 App 每 15 秒重試同一批、永遠卡死。
+    const {acknowledgements,rejections,logs}=await withDispatchTransaction(async conn=>{
+      const acks=[],rejects=[],logs=[];
+      for(const [index,record] of records.entries()){
+        const savepoint=`timing_record_${index}`;
+        await conn.query(`SAVEPOINT ${savepoint}`);
+        try{
+          acks.push(await storeRecord(conn,record,req.authUser,logs));
+          await conn.query(`RELEASE SAVEPOINT ${savepoint}`);
+        }catch(error){
+          await conn.query(`ROLLBACK TO SAVEPOINT ${savepoint}`);
+          if(!error.status)throw error;
+          rejects.push({id:record.id,taskId:record.taskId,status:error.status,message:error.message});
         }
-        acks.push({id:record.id,revision:record.revision});
       }
-      return acks;
+      return {acknowledgements:acks,rejections:rejects,logs};
     });
-    res.json({acknowledgements});
+    // 交易成功後才寫檔，rollback 掉的資料不會留下 log。
+    for(const entry of logs)void appendTaskLog(entry);
+    res.json({acknowledgements,rejections});
   }catch(error){if(error.status)return res.status(error.status).json({message:error.message});next(error);}
 });
 

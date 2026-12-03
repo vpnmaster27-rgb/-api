@@ -4,6 +4,7 @@ import { withDb, withDispatchTransaction } from '../db.js';
 import { taipeiDateKey, taskStartDateKey, taskDeadlineAt, taipeiTimeIsPastDispatch } from '../taskDates.js';
 import { rotateScheduledTasks } from '../rotationDispatch.js';
 import { hydrateAssetTasks,loadAssetCatalog,persistTaskAssets } from '../taskAssets.js';
+import { appendTaskLog } from '../taskLog.js';
 
 export const tasksRouter = Router();
 
@@ -31,11 +32,11 @@ async function readTasks(conn) {
   return hydrateAssetTasks(conn,tasks);
 }
 
-async function upsertTask(conn, task, catalog) {
+async function upsertTask(conn, task, catalog, completions) {
   let savedTask = withoutFormData(task);
   const [existing] = await conn.query('SELECT payload FROM public.work_orders WHERE id=$1', [String(task.id)]);
-  if (existing) {
-    const previous = JSON.parse(existing.payload);
+  const previous = existing ? JSON.parse(existing.payload) : null;
+  if (previous) {
     if (previous.autoAssignment) {
       savedTask.autoAssignment = previous.autoAssignment;
       // A stale employee snapshot must not turn a supervisor's unassigned task
@@ -73,7 +74,25 @@ async function upsertTask(conn, task, catalog) {
     error.status = 409;
     throw error;
   }
-  return persistTaskAssets(conn,savedTask,catalog);
+  const persisted = await persistTaskAssets(conn,savedTask,catalog);
+  // 「每筆任務」log：只在完成狀態由「未完成」變成完成時記錄一次，重複同步不會重寫。
+  if (completions) {
+    const wasDone = Boolean(previous) && (previous.status === 'done' || previous.mobileStatus === 'done' || Number(previous.completedAt) > 0);
+    const isDone = persisted.status === 'done' || persisted.mobileStatus === 'done';
+    if (isDone && !wasDone && Number(persisted.completedAt) > 0) {
+      // startAt 是排程日期（yyyy-mm-dd），不是接取時間；只有 acceptedAt 才是真的開始處理時間
+      const acceptedAt = Number(persisted.acceptedAt);
+      completions.push({
+        task: persisted,
+        startedAt: acceptedAt > 0 ? acceptedAt : undefined,
+        completedAt: persisted.completedAt,
+        handler: persisted.technicianName || persisted.assignedTo,
+        account: persisted.assignedAccount ?? persisted.assignedToId,
+        pausedMs: persisted.pausedMs,
+      });
+    }
+  }
+  return persisted;
 }
 
 function markForToday(task) {
@@ -176,12 +195,15 @@ tasksRouter.post('/tasks/sync', async (req, res, next) => {
       || !Array.isArray(deletedIds) || deletedIds.length > 10000 || !deletedIds.every(validId)) {
       return res.status(400).json({ error: 'invalid_tasks', message: '任務資料格式不正確' });
     }
+    const completions = [];
     await withDispatchTransaction(async (conn) => {
       const catalog=await loadAssetCatalog(conn);
-      for (const task of tasks) await upsertTask(conn, markForToday(task),catalog);
+      for (const task of tasks) await upsertTask(conn, markForToday(task),catalog,completions);
       for (const id of deletedIds) await conn.query('DELETE FROM public.work_orders WHERE id = $1', [id]);
       await rotateScheduledTasks(conn, taipeiDateKey(), taipeiTimeIsPastDispatch());
     });
+    // 交易成功後才寫檔
+    for (const entry of completions) void appendTaskLog(entry);
     res.json({ saved: tasks.length, deleted: deletedIds.length });
   } catch (err) { next(err); }
 });
@@ -229,7 +251,9 @@ tasksRouter.put('/tasks/:id', async (req, res, next) => {
       return res.status(400).json({ error: 'invalid_task', message: '任務資料格式不正確' });
     }
     const dispatchedTask = withoutFormData(markForToday(task));
-    const savedTask=await withDispatchTransaction((conn) => upsertTask(conn, dispatchedTask));
+    const completions = [];
+    const savedTask=await withDispatchTransaction((conn) => upsertTask(conn, dispatchedTask, undefined, completions));
+    for (const entry of completions) void appendTaskLog(entry);
     res.set('Cache-Control', 'no-store');
     res.json({ task: savedTask });
   } catch (err) { next(err); }
