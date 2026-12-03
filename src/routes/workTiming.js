@@ -45,6 +45,26 @@ function handledBefore(task,user){
   return Boolean(task)&&(task.timeline||[]).some(event=>String(event?.text||event||'').includes(user.username));
 }
 
+/**
+ * 主管接手別人的任務：把工單改派給主管並留下轉派軌跡。
+ * 之後照正常流程寫入工時，所以報表與工單狀態都會歸到主管身上。
+ */
+async function handOverToSupervisor(conn,task,record,user){
+  const time=Number(record.startedAt)||Date.now();
+  const from=task.assignedTo||task.technicianName||'未分派';
+  const next={...task,
+    technicianId:Number(user.id),technicianName:user.username,
+    assignedTo:user.username,assignedToId:Number(user.account),assignedAccount:Number(user.account),
+    assignedBy:`${user.username}（主管接手）`,
+    transferredAt:time,transferredFrom:from,assignmentSource:'supervisor_takeover',
+    acceptedAt:time,
+    status:task.status==='done'?'done':'progress',
+    timeline:[...(task.timeline||[]),{time,text:`主管接手：${from} → ${user.username}（原負責人未完成，由主管接取）`}],
+  };
+  await conn.query('UPDATE public.work_orders SET payload=$1,updated_at=$2 WHERE id=$3',[JSON.stringify(next),Date.now(),task.id]);
+  return next;
+}
+
 async function storeRecord(conn,record,user,logs){
   const [existing]=await conn.query('SELECT * FROM public.task_work_times WHERE id=$1',[record.id]);
   if(existing&&(Number(existing.account)!==Number(record.account)||existing.task_id!==record.taskId||Number(existing.started_at)!==Number(record.startedAt))){
@@ -55,9 +75,14 @@ async function storeRecord(conn,record,user,logs){
   try{task=row?JSON.parse(row.payload):null;}catch{task=null;}
   const title=task?.title||String(record.title||'').trim().slice(0,300);
   if(!title||(!task&&!/^(repair|emergency)-/.test(record.taskId)))throw statusError(400,'找不到計時任務');
-  const {owner,priorOwner}=ownership(task,record,user);
+  let {owner,priorOwner}=ownership(task,record,user);
   const historical=!owner&&!priorOwner&&!existing&&handledBefore(task,user);
-  if(task&&!owner&&!priorOwner&&!existing&&!historical)throw statusError(403,'此任務已改派給其他人，請聯絡主管');
+  if(task&&!owner&&!priorOwner&&!existing&&!historical){
+    // 主管可以直接接手；其他帳號一律擋下，避免代為完成或工時歸錯人。
+    if(user.supervisor!==true)throw statusError(403,'此任務已改派給其他人，請聯絡主管');
+    task=await handOverToSupervisor(conn,task,record,user);
+    owner=true;
+  }
   await conn.query(`INSERT INTO public.task_work_times(id,task_id,task_title,task_kind,account,employee_name,started_at,completed_at,revision,status,paused_ms,paused_at)
     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) ON CONFLICT(id) DO UPDATE SET completed_at=EXCLUDED.completed_at,revision=EXCLUDED.revision,status=EXCLUDED.status,paused_ms=EXCLUDED.paused_ms,paused_at=EXCLUDED.paused_at,received_at=NOW()
     WHERE task_work_times.revision<EXCLUDED.revision AND task_work_times.completed_at IS NULL`,

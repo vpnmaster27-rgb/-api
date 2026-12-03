@@ -17,7 +17,7 @@ test('reports average exact durations, round to minutes once, separate kinds and
 
 function mobile(store,fetcher){
   let time=100000,id=0;
-  const source=fs.readFileSync(new URL('../../../and/src/services/workTiming.js',import.meta.url),'utf8').replace(/^import .*;\r?\n/gm,'').replaceAll('export ','')+'\nglobalThis.api={recordTaskTransition,cacheTimingTasks,cachedTimingTasks,restoreLocalTimingTasks,flushWorkTimes};';
+  const source=fs.readFileSync(new URL('../../../and/src/services/workTiming.js',import.meta.url),'utf8').replace(/^import .*;\r?\n/gm,'').replaceAll('export ','')+'\nglobalThis.api={recordTaskTransition,recordTaskTransitionAndUpload,cacheTimingTasks,cachedTimingTasks,restoreLocalTimingTasks,flushWorkTimes};';
   const context=vm.createContext({Platform:{OS:'web'},FileSystem:{},API_BASE_URL:'https://example.test',AppState:{currentState:'active'},randomUUID:()=>`id-${++id}`,Date:{now:()=>time},console:{warn:()=>{}},setTimeout,clearTimeout,AbortController,canUseNetwork:async()=>true,fetch:fetcher,localStorage:{getItem:k=>store.get(k)||null,setItem:(k,v)=>store.set(k,v)}});
   vm.runInContext(source,context);
   return {...context.api,setTime:t=>{time=t;}};
@@ -88,4 +88,33 @@ test('an old server rejecting the whole batch still lets the healthy records thr
   assert.equal(byId('reassigned').rejected,true);
   // 1 次整批 + 3 次逐一隔離，不會無限重試
   assert.equal(batchCalls,4);
+});
+
+test('accepting a task right away reports the rejection instead of silently reverting',async()=>{
+  const store=new Map();
+  const client=mobile(store,async(_url,options)=>{
+    const {records}=JSON.parse(options.body);
+    return {ok:true,status:200,json:async()=>({acknowledgements:[],rejections:records.map(r=>({id:r.id,taskId:r.taskId,status:403,message:'此任務已改派給其他人，請聯絡主管'}))})};
+  });
+  await assert.rejects(
+    () => client.recordTaskTransitionAndUpload({id:'job',title:'water'},1,'A','waiting_upload',{account:1,token:'token'}),
+    /此任務已改派給其他人/,
+  );
+  const saved=JSON.parse([...store.values()][0]).records[0];
+  assert.equal(saved.dirty,false);
+  assert.equal(saved.rejected,true);
+  assert.equal(saved.rejectedReason,'此任務已改派給其他人，請聯絡主管');
+});
+
+test('accepting a task that belongs to the account succeeds immediately',async()=>{
+  const store=new Map();
+  const client=mobile(store,async(_url,options)=>{
+    const {records}=JSON.parse(options.body);
+    return {ok:true,status:200,json:async()=>({acknowledgements:records.map(r=>({id:r.id,revision:r.revision})),rejections:[]})};
+  });
+  const snapshot=await client.recordTaskTransitionAndUpload({id:'mine',title:'water'},1,'A','waiting_upload',{account:1,token:'token'});
+  assert.equal(snapshot.mobileStatus,'waiting_upload');
+  const saved=JSON.parse([...store.values()][0]).records[0];
+  assert.equal(saved.dirty,false);
+  assert.equal(saved.rejected,false);
 });
