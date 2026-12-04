@@ -449,6 +449,12 @@ table.data tbody tr:last-child td { border-bottom: none; }
 .data-source.is-error .dot {
   background: var(--danger); box-shadow: 0 0 0 3px var(--danger-soft);
 }
+.data-source.is-loading .dot {
+  background: var(--warning); box-shadow: 0 0 0 3px var(--warning-soft);
+}
+.data-source.is-idle .dot {
+  background: var(--text-faint); box-shadow: 0 0 0 3px var(--surface-3);
+}
 
 /* ---------- 同步失敗提示（技師名冊） ---------- */
 .sync-warning {

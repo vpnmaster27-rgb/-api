@@ -1872,13 +1872,13 @@
           <div class="big">🔌</div>
           <div class="cell-title">無法讀取人員名冊</div>
           <div class="cell-sub" style="margin-top:8px">${escapeHtml(roster.error)}</div>
-          <div class="cell-sub" style="margin-top:4px">請先啟動後端 API：backend\\start-api.cmd（${escapeHtml(API_BASE)}）</div>
+          <div class="cell-sub" style="margin-top:4px">請確認網路連線後重新讀取。</div>
           <div style="margin-top:16px"><button class="btn btn-primary btn-sm" id="tech-retry" type="button">重新讀取</button></div>
         </div>`;
     } else if (roster.loading && !roster.users.length) {
-      box.innerHTML = `${banner}<div class="detail-empty"><div class="big">⏳</div>正在讀取 backend/data/app.accdb…</div>`;
+      box.innerHTML = `${banner}<div class="detail-empty"><div class="big">⏳</div>正在讀取人員名冊…</div>`;
     } else if (!roster.users.length) {
-      box.innerHTML = `${banner}<div class="detail-empty"><div class="big">📭</div>Users 資料表目前沒有使用者（username 欄位是空的）</div>`;
+      box.innerHTML = `${banner}<div class="detail-empty"><div class="big">📭</div>目前沒有人員資料</div>`;
     } else {
       box.innerHTML = `
         ${banner}
@@ -1907,21 +1907,14 @@
     const meta = $("#tech-meta");
     if (!meta) return;
 
-    const stamp = roster.fetchedAt ? fmtServerTime(roster.fetchedAt) : "—";
-    let syncText = `最後同步 ${stamp}`;
-    if (roster.error) {
-      syncText = roster.users.length ? `同步失敗，顯示 ${stamp} 的資料` : "同步失敗";
-    } else if (!roster.fetchedAt) {
-      syncText = roster.loading ? "同步中…" : "尚未同步";
-    }
-
+    const syncText = roster.error ? "資料抓取失敗" : roster.loading ? "資料抓取中" : roster.fetchedAt ? "資料抓取成功" : "尚未抓取資料";
     meta.classList.toggle("is-error", Boolean(roster.error));
-    meta.innerHTML = `
-      <span class="dot"></span>
-      <span>資料來源：<span class="mono">backend/data/app.accdb</span> · Users.username / group</span>
-      <span>· 共 ${roster.users.length} 位</span>
-      <span>· ${escapeHtml(syncText)}</span>
-      <span>· 每天 ${String(TECH_SYNC_HOUR).padStart(2, "0")}:00（伺服器時間）自動同步</span>`;
+    meta.classList.toggle("is-loading", !roster.error && roster.loading);
+    meta.classList.toggle("is-idle", !roster.error && !roster.loading && !roster.fetchedAt);
+    meta.setAttribute("role", "img");
+    meta.setAttribute("aria-label", syncText);
+    meta.title = syncText;
+    meta.innerHTML = '<span class="dot" aria-hidden="true"></span>';
   }
 
   function renderTechnicians() {
@@ -1936,7 +1929,6 @@
         <div class="view-head">
           <div>
             <h2>人員名冊</h2>
-            <div class="sub">每天 ${String(TECH_SYNC_HOUR).padStart(2, "0")}:00（伺服器時間）同步 <span class="mono">backend/data/app.accdb</span> 的 Users 資料表（username 欄位）</div>
           </div>
           <button class="btn btn-ghost btn-sm" id="tech-refresh" type="button">↻ 立即同步</button>
         </div>
@@ -1944,7 +1936,6 @@
           <div id="tech-body"></div>
           <div class="data-source" id="tech-meta"></div>
         </div>
-        <div class="cell-sub" style="margin-top:12px">名冊依「伺服器（本機）系統時間」每天早上 ${TECH_SYNC_HOUR} 點自動同步一次；若同步失敗會提示手動同步。</div>
       </div>
     `;
 
