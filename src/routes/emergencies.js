@@ -3,9 +3,17 @@ import { withDb,withDispatchTransaction } from '../db.js';
 import { requireSession } from '../authSessions.js';
 import { syncCompletedTaskLogs } from '../taskLogSync.js';
 import { ownsRepair,repairStatus,repairError,changeRepairStatus,pauseRepairClock } from '../repairTasks.js';
+import { WEB_OPERATOR,stampTask } from '../taskMutation.js';
 
 export const emergenciesRouter=Router();
 emergenciesRouter.use('/emergencies',requireSession);
+// The existing Web management interface operates as the system administrator.
+// App endpoints keep their employee sessions and ownership checks.
+emergenciesRouter.use('/web/emergencies',(req,_res,next)=>{
+  req.webAdministrator=true;
+  req.authUser={username:WEB_OPERATOR,supervisor:true,account:null};
+  next();
+});
 const run=fn=>async(req,res,next)=>{try{await fn(req,res);}catch(error){if(error.status)res.status(error.status).json({message:error.message});else next(error);}};
 const taskFrom=row=>({...row.payload,revision:row.revision});
 const uuid=id=>{
@@ -13,13 +21,15 @@ const uuid=id=>{
   if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value))repairError(400,'案件識別碼不正確');
   return value;
 };
-emergenciesRouter.get('/emergencies',run(async(req,res)=>{
+const listEmergencies=run(async(req,res)=>{
   const rows=await withDb(c=>c.query(`SELECT payload,revision FROM public.emergency_tasks
     WHERE $1::boolean OR payload->>'assignedToId'=$2
       OR ((payload->>'assignedToId') IS NULL AND status IN ('OPEN','UNASSIGNED'))
     ORDER BY updated_at DESC,id`,[req.authUser.supervisor===true,String(req.authUser.account)]));
   res.set('Cache-Control','no-store').json({tasks:rows.map(taskFrom)});
-}));
+});
+emergenciesRouter.get('/emergencies',listEmergencies);
+emergenciesRouter.get('/web/emergencies',listEmergencies);
 
 async function mutate(req,transfer,claim=false){
   const id=uuid(req.params.id);
@@ -29,7 +39,8 @@ async function mutate(req,transfer,claim=false){
     const previous=taskFrom(row),user=req.authUser;
     if(claim){
       if(previous.assignedToId!=null||!['todo','unassigned'].includes(repairStatus(previous)))repairError(409,'案件已被接取或指派，請重新整理');
-    }else if(!(ownsRepair(previous,user)||(transfer&&user.supervisor)))repairError(403,'此案件不屬於目前帳號，或沒有分派權限');
+    }else if(!(req.webAdministrator||ownsRepair(previous,user)||(transfer&&user.supervisor)))repairError(403,'此案件不屬於目前帳號，或沒有分派權限');
+    if(req.webAdministrator&&!transfer&&previous.assignedToId==null)repairError(409,'請先指定處理人，再更新案件狀態');
     if(transfer&&!user.supervisor)repairError(403,'只有主管可指派緊急異常案件');
     if(Number(req.body?.revision)!==previous.revision)repairError(409,'案件已更新，請重新整理');
     if(repairStatus(previous)==='done')repairError(409,'已完成案件不能再次變更');
@@ -52,6 +63,7 @@ async function mutate(req,transfer,claim=false){
         timingSegments:[...(previous.timingSegments||[]),...(previous.acceptedAt?[{account:previous.assignedToId,name:previous.assignedTo,startedAt:previous.acceptedAt,endedAt:now,pausedMs:stopped.pausedMs}]:[])]};
     }else next=changeRepairStatus(previous,req.body?.status,now);
     next.revision=previous.revision+1;
+    next=stampTask(next,now,user.username);
     next.timeline=[...(previous.timeline||[]),{time:now,text:transfer?
       `任務轉移：${previous.assignedTo||'主管未分派'} → ${next.assignedTo}（操作人：${user.username}）`:
       `${user.username}：${claim?'自行接取':({'waiting_upload':'接取／處理中',parts:'待料',done:'標記完成'})[repairStatus(next)]||repairStatus(next)}`}];
@@ -74,3 +86,5 @@ async function mutate(req,transfer,claim=false){
 emergenciesRouter.post('/emergencies/:id/transfer',run(async(req,res)=>res.json({task:await mutate(req,true)})));
 emergenciesRouter.post('/emergencies/:id/status',run(async(req,res)=>res.json({task:await mutate(req,false)})));
 emergenciesRouter.post('/emergencies/:id/claim',run(async(req,res)=>res.json({task:await mutate(req,false,true)})));
+emergenciesRouter.post('/web/emergencies/:id/transfer',run(async(req,res)=>res.json({task:await mutate(req,true)})));
+emergenciesRouter.post('/web/emergencies/:id/status',run(async(req,res)=>res.json({task:await mutate(req,false)})));
