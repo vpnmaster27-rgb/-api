@@ -7,6 +7,7 @@ import { taipeiDateKey, taskStartDateKey, taskDeadlineAt, taipeiTimeIsPastDispat
 import { rotateScheduledTasks } from '../rotationDispatch.js';
 import { hydrateAssetTasks,loadAssetCatalog,persistTaskAssets } from '../taskAssets.js';
 import { syncCompletedTaskLogs } from '../taskLogSync.js';
+import { assertLatestMutation, mutationTime, stampTask, WEB_OPERATOR } from '../taskMutation.js';
 
 export const tasksRouter = Router();
 
@@ -22,7 +23,9 @@ tasksRouter.post('/tasks/:id/takeover',requireSession,async(req,res,next)=>{
         throw Object.assign(new Error('任務已在您的帳號，請使用原本操作'),{status:409});
       }
       if(req.body?.expectedAssignee!==String(previous.assignedAccount??previous.assignedToId??previous.assignedTo??previous.technicianName??''))throw Object.assign(new Error('任務已轉移，請重新整理後再接手'),{status:409});
-      const updated=await takeOverWorkOrder(conn,previous,req.authUser);
+      const modifiedAt=mutationTime(req.body?.clientModifiedAt);
+      assertLatestMutation(previous,modifiedAt);
+      const updated=await takeOverWorkOrder(conn,previous,req.authUser,{modifiedAt});
       await conn.query(`INSERT INTO public.task_work_times(id,task_id,task_title,task_kind,account,employee_name,started_at,completed_at,revision,status,paused_ms)
         VALUES($1,$2,$3,$4,$5,$6,$7,NULL,1,'waiting_upload',0)`,
         [updated.timingId,updated.id,updated.title,updated.automationRuleId||updated.cycle?'routine':'nonroutine',req.authUser.account,req.authUser.username,updated.acceptedAt]);
@@ -39,7 +42,7 @@ const validTask = (task) => task && typeof task === 'object' && !Array.isArray(t
 /** 表單內容僅供 App 當次填寫，不送回或保存到後端。 */
 function withoutFormData(task) {
   if (!task || typeof task !== 'object' || Array.isArray(task)) return task;
-  const { formData: _formData, ...savedTask } = task;
+  const { formData: _formData, clientModifiedAt: _time, source: _source, actor: _actor, ...savedTask } = task;
   return { ...savedTask, dueAt: taskDeadlineAt(savedTask) };
 }
 
@@ -56,10 +59,17 @@ async function readTasks(conn) {
   return hydrateAssetTasks(conn,tasks);
 }
 
-async function upsertTask(conn, task, catalog, completions) {
+async function upsertTask(conn, task, catalog, completions, mutation) {
   let savedTask = withoutFormData(task);
   const [existing] = await conn.query('SELECT payload FROM public.work_orders WHERE id=$1', [String(task.id)]);
   const previous = existing ? JSON.parse(existing.payload) : null;
+  if (mutation) {
+    if (mutation.expectedExisting && !previous) {
+      throw Object.assign(new Error('工單已刪除，請重新整理'), { status: 409 });
+    }
+    assertLatestMutation(previous, mutation.time);
+    savedTask = stampTask(savedTask, mutation.time, mutation.operator);
+  }
   if (previous) {
     if (previous.autoAssignment) {
       savedTask.autoAssignment = previous.autoAssignment;
@@ -81,6 +91,14 @@ async function upsertTask(conn, task, catalog, completions) {
       }
       const events = [...(previous.timeline || []), ...(savedTask.timeline || [])];
       savedTask.timeline = [...new Map(events.map(event => [`${event.time}:${event.text}`, event])).values()];
+    }
+  }
+  // Compare device times for normal edits, while assignment fields remain
+  // controlled by the transfer and dispatch flows.
+  if (previous?.transferredAt && mutation) {
+    for (const key of ['technicianId','technicianName','assignedTo','assignedToId','assignedAccount','assignedBy','transferredAt','transferredFrom','assignmentSource','assignedSupervisor','unassignedReason']) {
+      if (previous[key] === undefined) delete savedTask[key];
+      else savedTask[key] = previous[key];
     }
   }
   const updated = await conn.query(
@@ -195,14 +213,15 @@ tasksRouter.post('/tasks/initialize', async (req, res, next) => {
     if (!Array.isArray(tasks) || tasks.length > 10000 || !tasks.every(validTask)) {
       return res.status(400).json({ error: 'invalid_tasks', message: '任務資料格式不正確' });
     }
-    const result = await withDb(async (conn) => {
+    const result = await withDispatchTransaction(async (conn) => {
       const current = await conn.query('SELECT COUNT(*)::int AS task_count FROM public.work_orders');
+      const time = mutationTime(req.body?.clientModifiedAt);
       let imported = 0;
       for (const originalTask of tasks) {
         const task = markForToday(originalTask);
         const exists = await conn.query('SELECT id FROM public.work_orders WHERE id = $1', [String(task.id)]);
         if (exists.length) continue;
-        await upsertTask(conn, task);
+        await upsertTask(conn, task, undefined, undefined, { time, operator: WEB_OPERATOR });
         imported += 1;
       }
       return { initialized: Number(current?.[0]?.task_count ?? 0) === 0, imported };
@@ -220,15 +239,41 @@ tasksRouter.post('/tasks/sync', async (req, res, next) => {
       return res.status(400).json({ error: 'invalid_tasks', message: '任務資料格式不正確' });
     }
     const completions = [];
+    const conflicts = [];
+    let saved = 0;
+    let deleted = 0;
     await withDispatchTransaction(async (conn) => {
       const catalog=await loadAssetCatalog(conn);
-      for (const task of tasks) await upsertTask(conn, markForToday(task),catalog,completions);
-      for (const id of deletedIds) await conn.query('DELETE FROM public.work_orders WHERE id = $1', [id]);
+      const time = mutationTime(req.body?.clientModifiedAt);
+      const expectedExistingIds = new Set(Array.isArray(req.body?.expectedExistingIds) ? req.body.expectedExistingIds : []);
+      for (const task of tasks) {
+        try {
+          await upsertTask(conn, markForToday(task),catalog,completions,{
+            time,operator:WEB_OPERATOR,expectedExisting:expectedExistingIds.has(String(task.id)),
+          });
+          saved++;
+        } catch (error) {
+          if (error.status !== 409) throw error;
+          conflicts.push({ id: String(task.id), message: error.message });
+        }
+      }
+      for (const id of deletedIds) {
+        const [row] = await conn.query('SELECT payload FROM public.work_orders WHERE id=$1 FOR UPDATE', [id]);
+        if (!row) continue;
+        try { assertLatestMutation(JSON.parse(row.payload),time); }
+        catch (error) {
+          if (error.status !== 409) throw error;
+          conflicts.push({ id, message: error.message });
+          continue;
+        }
+        await conn.query('DELETE FROM public.work_orders WHERE id = $1', [id]);
+        deleted++;
+      }
       await rotateScheduledTasks(conn, taipeiDateKey(), taipeiTimeIsPastDispatch());
     });
     // 交易成功後才寫檔
     if (completions.length) await syncCompletedTaskLogs();
-    res.json({ saved: tasks.length, deleted: deletedIds.length });
+    res.json({ saved, deleted, conflicts });
   } catch (err) { next(err); }
 });
 
@@ -237,16 +282,17 @@ tasksRouter.post('/tasks/:id/transfer', async (req, res, next) => {
     if (!validId(req.params.id) || !Number.isInteger(Number(req.body?.account))) {
       return res.status(400).json({ message: '請選擇有效的處理人' });
     }
-    const result = await withDb(async (conn) => {
+    const result = await withDispatchTransaction(async (conn) => {
       const [person] = await conn.query('SELECT id, account, username, supervisor FROM public.users WHERE account = $1', [Number(req.body.account)]);
       if (!person) return { status: 400, message: '找不到指定處理人' };
       const [row] = await conn.query('SELECT payload FROM public.work_orders WHERE id = $1', [req.params.id]);
       if (!row) return { status: 404, message: '找不到此工單' };
       const previous = JSON.parse(row.payload);
-      const time = Date.now();
+      const time = mutationTime(req.body?.clientModifiedAt);
+      assertLatestMutation(previous,time);
       const from = previous.assignedTo || previous.technicianName || '未分派';
-      const actor = String(req.body.actor || 'Web 管理者').slice(0, 100);
-      const task = withoutFormData({ ...previous,
+      const actor = req.body?.source === 'app' ? String(req.body.actor || 'App 使用者').slice(0,100) : WEB_OPERATOR;
+      const task = stampTask(withoutFormData({ ...previous,
         technicianId: Number(person.id), technicianName: person.username,
         assignedTo: person.username, assignedToId: Number(person.account), assignedAccount: Number(person.account),
         assignedBy: actor, transferredAt: time, transferredFrom: from,
@@ -254,7 +300,7 @@ tasksRouter.post('/tasks/:id/transfer', async (req, res, next) => {
         status: 'progress', mobileStatus: 'todo', acceptedAt: null, completedAt: null, companions: [],
         mobileDispatchDate: previous.mobileDispatchDate || taipeiDateKey(),
         timeline: [...(previous.timeline || []), { time, text: `任務轉移：${from} → ${person.username}（操作人：${actor}）` }],
-      });
+      }), time, actor);
       const updated = await conn.query('UPDATE public.work_orders SET payload = $1, updated_at = $2 WHERE id = $3 AND payload = $4 RETURNING id', [JSON.stringify(task), time, req.params.id, row.payload]);
       return updated.length ? { task } : { status: 409, message: '工單已更新，請重新整理後再轉移' };
     });
@@ -276,7 +322,11 @@ tasksRouter.put('/tasks/:id', async (req, res, next) => {
     }
     const dispatchedTask = withoutFormData(markForToday(task));
     const completions = [];
-    const savedTask=await withDispatchTransaction((conn) => upsertTask(conn, dispatchedTask, undefined, completions));
+    const time = mutationTime(req.body?.clientModifiedAt);
+    const operator = req.body?.source === 'app' ? String(req.body.actor || 'App 使用者').slice(0,100) : WEB_OPERATOR;
+    const savedTask=await withDispatchTransaction((conn) => upsertTask(conn, dispatchedTask, undefined, completions,{
+      time,operator,expectedExisting:true,
+    }));
     if (completions.length) await syncCompletedTaskLogs();
     res.set('Cache-Control', 'no-store');
     res.json({ task: savedTask });

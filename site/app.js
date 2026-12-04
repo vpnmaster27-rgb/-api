@@ -279,7 +279,7 @@
           method: "POST",
           headers: { "Content-Type": "application/json" },
           signal: AbortSignal.timeout(20000),
-          body: JSON.stringify({ tasks: db.workOrders.map(sharedTask) }),
+          body: JSON.stringify({ tasks: db.workOrders.map(sharedTask), clientModifiedAt: Date.now() }),
         });
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         try { localStorage.setItem(TASK_MIGRATION_KEY, "1"); } catch { /* 無 localStorage 時仍可讀取工單 */ }
@@ -340,6 +340,8 @@
   }
 
   function queueTaskSync() {
+    const clientModifiedAt = Date.now();
+    const expectedExistingIds = [...remoteTasks.keys()];
     const snapshot = db.workOrders.map(sharedTask);
     taskSyncQueue = taskSyncQueue.then(async () => {
       const next = new Map(snapshot.map((task) => [String(task.id), JSON.stringify(task)]));
@@ -349,10 +351,17 @@
       const response = await fetch(`${TASK_API}/sync`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ tasks: changed, deletedIds }),
+        body: JSON.stringify({ tasks: changed, deletedIds, expectedExistingIds, clientModifiedAt }),
       });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      remoteTasks = next;
+      const result = await response.json();
+      if (result.conflicts?.length) {
+        toast(`${result.conflicts.length} 筆工單保留時間較晚的修改`);
+        // Read canonical state after pending writes finish.
+        setTimeout(() => void refreshSharedTasksInBackground(), 0);
+      } else {
+        remoteTasks = next;
+      }
     }).catch((error) => console.warn("[tasks] 工單同步失敗，下次操作時會重試", error?.message));
   }
 
@@ -499,19 +508,19 @@
   }
 
   function changeStatus(woId, newStatus) {
+    const time = Date.now();
     const operation = taskSyncQueue.then(async () => {
       const wo = getWO(woId);
       if (!wo || !STATUS[newStatus]) throw new Error("找不到工單或狀態不正確");
-      const time = Date.now();
       const mobileStatus = newStatus === "done" ? "done"
         : newStatus === "progress" || newStatus === "parts" ? "waiting_upload"
         : wo.technicianId ? "todo" : "unassigned";
       const payload = { ...wo, status: newStatus, mobileStatus,
         completedAt: newStatus === "done" ? time : null,
-        timeline: [...(wo.timeline || []), { time, text: `狀態更新為「${STATUS[newStatus].label}」` }],
+        timeline: [...(wo.timeline || []), { time, text: `系統管理員：狀態更新為「${STATUS[newStatus].label}」` }],
       };
       const response = await fetch(`${TASK_API}/${encodeURIComponent(woId)}`, {
-        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(sharedTask(payload)),
+        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...sharedTask(payload), clientModifiedAt: time }),
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.message || "工單狀態同步失敗，請稍後重試");
@@ -527,12 +536,13 @@
   }
 
   async function assignTech(woId, techId) {
+    const clientModifiedAt = Date.now();
     const person = rosterUser(techId);
     if (!person) throw new Error('找不到指定處理人，請重新整理名冊');
     await taskSyncQueue;
     const response = await fetch(`${TASK_API}/${encodeURIComponent(woId)}/transfer`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ account: person.account, actor: 'Web 管理者' }),
+      body: JSON.stringify({ account: person.account, clientModifiedAt }),
     });
     const result = await response.json();
     if (!response.ok) throw new Error(result.message || '任務轉移失敗');
@@ -692,7 +702,7 @@
           <div class="user-chip">
             <div class="user-avatar">管</div>
             <div class="user-meta">
-              <div class="name">物業管理員</div>
+              <div class="name">系統管理員</div>
               <div class="role">派工調度中心</div>
             </div>
           </div>
@@ -1072,6 +1082,7 @@
 
         <div style="margin-top:18px">
           <h4 style="font-size:13px; margin-bottom:10px; color:var(--text-muted)">處理歷程</h4>
+          ${wo.lastModifiedBy ? `<div>最後修改：${escapeHtml(wo.lastModifiedBy)}</div>` : ""}
           <ul class="timeline">${timeline || "<li><span class='t-text'>尚無紀錄</span></li>"}</ul>
         </div>
       </div>
@@ -1084,12 +1095,14 @@
     const refresh = onAfter || renderWorkOrders;
     const detTech = $("#det-tech", root);
     if (detTech) {
+      const assigneeDraft = window.WebActionGuards.trackAssignee(detTech, { key: `workorder:${wo.id}`, title: wo.title });
       $("#det-change", root).addEventListener("click", async () => {
         if (detTech.value) {
           const button = $("#det-change", root);
           button.disabled = true;
           try {
             const saved = await assignTech(wo.id, detTech.value);
+            assigneeDraft.saved();
             toast(`已轉移給 ${saved.technicianName}`, "success");
             refresh();
           } catch (error) { toast(error.message || "任務轉移失敗", "error"); }
@@ -1103,6 +1116,7 @@
         const buttons = $$("button[data-status]", root);
         buttons.forEach(button => { button.disabled = true; });
         try {
+          if (b.dataset.status === "done" && !await window.WebActionGuards.confirmComplete(wo)) return;
           await changeStatus(wo.id, b.dataset.status);
           toast(`工單已更新為「${statusLabel(b.dataset.status)}」`, "success");
           if (state.view === view) refresh();
@@ -2227,19 +2241,24 @@
       const response = await fetch(TASK_API + '/sync', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          clientModifiedAt: Date.now(),
+          expectedExistingIds: [...remoteTasks.keys()],
           tasks: snapshot.filter((order) => remoteTasks.get(String(order.id)) !== JSON.stringify(order)),
           deletedIds: Array.from(remoteTasks.keys()).filter((id) => !nextMap.has(id)),
         }),
       });
       if (!response.ok) throw new Error('工單同步失敗 HTTP ' + response.status + '，保留原有工單。');
+      const result = await response.json();
       const canonicalResponse = await fetch(TASK_API, { cache: 'no-store' });
       if (!canonicalResponse.ok) throw new Error('排程已保存，讀取輪派結果失敗，請重新整理。');
       const canonical = await canonicalResponse.json();
       db.workOrders = canonical.tasks.map(normalizeWorkOrder);
       remoteTasks = new Map(canonical.tasks.map(order => [String(order.id), JSON.stringify(order)]));
-      db.automationPlanSignatures = { ...db.automationPlanSignatures, [planYear]: signature };
+      if (!result.conflicts?.length) db.automationPlanSignatures = { ...db.automationPlanSignatures, [planYear]: signature };
       persistLocal();
-      reportResult(true, '已同步 ' + entries.length + ' 筆安排（' + fromDate + ' 至 ' + toDate + '）；同一任務輪完本輪非主管名單後才進入下一輪，新人自下一輪加入；期限為 D+7 當天結束。過去、已完成與手動叫修案件保留。');
+      reportResult(true, result.conflicts?.length
+        ? `已同步 ${result.saved} 筆，${result.conflicts.length} 筆保留時間較晚的修改。`
+        : '已同步 ' + entries.length + ' 筆安排（' + fromDate + ' 至 ' + toDate + '）；同一任務輪完本輪非主管名單後才進入下一輪，新人自下一輪加入；期限為 D+7 當天結束。過去、已完成與手動叫修案件保留。');
     } catch (error) {
       reportResult(false, error.message || "同步工單失敗。");
       console.error("[automation] 同步保養工單失敗", error);
@@ -2283,6 +2302,49 @@
   }
 
   /* ---------- 新增工單彈窗（含自動派工推薦） ---------- */
+  function confirmDiscardCaseForm() {
+    return new Promise((resolve) => {
+      const dialog = document.createElement("dialog");
+      dialog.className = "discard-form-dialog";
+      dialog.setAttribute("role", "alertdialog");
+      dialog.setAttribute("aria-modal", "true");
+      dialog.setAttribute("aria-labelledby", "discard-form-title");
+      dialog.setAttribute("aria-describedby", "discard-form-description");
+      dialog.setAttribute("closedby", "none");
+      dialog.innerHTML = `<h3 id="discard-form-title">是否清除表單內容？</h3>
+        <p id="discard-form-description">表單有尚未送出的內容。按「確定」將清除內容並關閉；按「返回」可繼續填寫。</p>
+        <div class="discard-form-actions"><button type="button" class="btn btn-ghost" id="discard-form-back" autofocus>返回</button><button type="button" class="btn btn-danger" id="discard-form-confirm">確定</button></div>`;
+      dialog.addEventListener("cancel", (event) => event.preventDefault());
+      const previousOverflow = document.body.style.overflow;
+      const finish = (discard) => {
+        dialog.close(); dialog.remove(); document.body.style.overflow = previousOverflow; resolve(discard);
+      };
+      $("#discard-form-back", dialog).addEventListener("click", () => finish(false));
+      $("#discard-form-confirm", dialog).addEventListener("click", () => finish(true));
+      document.body.appendChild(dialog);
+      document.body.style.overflow = "hidden";
+      // A modal dialog makes the rest of the document inert, including keyboard focus.
+      dialog.showModal();
+    });
+  }
+
+  function protectUnsavedCaseForm(overlay) {
+    const fields = Array.from(overlay.querySelectorAll("input, select, textarea"));
+    const initial = new Map(fields.map((field) => [field, field.value]));
+    let confirming = false;
+    return {
+      resetField(field) { initial.set(field, field.value); },
+      finish() { overlay.remove(); },
+      async requestClose() {
+        if (confirming || !overlay.isConnected) return;
+        if (!fields.some((field) => field.value !== initial.get(field))) { overlay.remove(); return; }
+        confirming = true;
+        try { if (await confirmDiscardCaseForm()) overlay.remove(); }
+        finally { confirming = false; }
+      },
+    };
+  }
+
   function openNewWorkOrderModal({ caseType = "repair" } = {}) {
     if (initialTasksLoading) return toast("工單正在同步，請稍後再新增", "warn");
     const isEmergency = caseType === "emergency";
@@ -2316,7 +2378,8 @@
     `;
     document.body.appendChild(overlay);
 
-    const close = () => overlay.remove();
+    let draftGuard;
+    const close = () => draftGuard?.requestClose();
     $("#m-close", overlay).addEventListener("click", close);
     $("#m-cancel", overlay).addEventListener("click", close);
     overlay.addEventListener("click", (e) => { if (e.target === overlay) close(); });
@@ -2369,8 +2432,10 @@
       const selected = assigneeTouched ? assigneeSelect.value : recommended?.id ?? assigneeSelect.value;
       assigneeSelect.innerHTML = `<option value="">請選擇摩天大樓人員</option>${roster.users.map((user) => `<option value="${escapeHtml(user.id)}">${escapeHtml(user.username)}${user.group ? `（${escapeHtml(user.group)}）` : ""}${recommended && String(user.id) === String(recommended.id) ? "(最近人選)" : ""}</option>`).join("")}`;
       assigneeSelect.value = String(selected || "");
+      if (!assigneeTouched) draftGuard?.resetField(assigneeSelect);
     };
     showAssignees();
+    draftGuard = protectUnsavedCaseForm(overlay);
     refreshAutomationRoster().then(showAssignees).catch(() => toast("無法載入大樓人員名冊", "error"));
     $("#m-cat", overlay).addEventListener("change", (event) => {
       const itemSelect = $("#m-item", overlay);
@@ -2403,7 +2468,7 @@
         category,
         item,
         propertyId: "p7",
-        reportedBy: "物業管理員",
+        reportedBy: "系統管理員",
         description,
         notes: $("#m-notes", overlay).value.trim(),
         photo: selectedPhoto,
@@ -2412,7 +2477,7 @@
       };
       const wo = createWorkOrder(data);
       toast(`${caseLabel} ${wo.no} 已建立，處理人：${wo.technicianName}`, "success");
-      close();
+      draftGuard.finish();
       render();
     });
   }

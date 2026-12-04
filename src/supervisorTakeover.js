@@ -2,7 +2,7 @@ import {randomUUID} from 'node:crypto';
 import {taskDeadlineAt} from './taskDates.js';
 
 const error=(status,message)=>Object.assign(new Error(message),{status});
-export async function takeOverWorkOrder(conn,task,user,{time=Date.now(),timingId=randomUUID(),startedAt=time}={}){
+export async function takeOverWorkOrder(conn,task,user,{time=Date.now(),timingId=randomUUID(),startedAt=time,modifiedAt=time}={}){
   if(user.supervisor!==true)throw error(403,'只有主管可以接手他人的逾期任務');
   if(task.status==='done'||task.mobileStatus==='done'||task.completedAt)throw error(409,'任務已完成，不能接手');
   const due=taskDeadlineAt(task);
@@ -20,7 +20,7 @@ export async function takeOverWorkOrder(conn,task,user,{time=Date.now(),timingId
       VALUES($1,$2,$3,$4,$5,$6,$7,$8,1,'transferred',$9) ON CONFLICT(id) DO NOTHING`,
       [`takeover-${task.id}-${previous.account}-${task.acceptedAt}`,task.id,task.title,task.automationRuleId||task.cycle?'routine':'nonroutine',previous.account,previous.username,Number(task.acceptedAt),time,(Number(task.pausedMs)||0)+(task.pausedAt?Math.max(0,time-Number(task.pausedAt)):0)]);
   }
-  const next={...task,technicianId:Number(user.id),technicianName:user.username,assignedTo:user.username,
+  const next={...task,lastModifiedAt:modifiedAt,lastModifiedBy:user.username,technicianId:Number(user.id),technicianName:user.username,assignedTo:user.username,
     assignedToId:Number(user.account),assignedAccount:Number(user.account),assignedSupervisor:true,
     assignedBy:`${user.username}（主管接手）`,transferredAt:time,transferredFrom:from,
     assignmentSource:'supervisor_takeover',unassignedReason:null,status:'progress',mobileStatus:'waiting_upload',

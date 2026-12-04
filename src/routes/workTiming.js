@@ -4,6 +4,7 @@ import { requireSession } from '../authSessions.js';
 import { taskKind,validateTiming,summarizeTiming } from '../workTiming.js';
 import { syncCompletedTaskLogs } from '../taskLogSync.js';
 import { takeOverWorkOrder } from '../supervisorTakeover.js';
+import { assertLatestMutation, mutationTime } from '../taskMutation.js';
 
 export const workTimingRouter=Router();
 
@@ -50,9 +51,9 @@ function handledBefore(task,user){
  * 主管接手別人的任務：把工單改派給主管並留下轉派軌跡。
  * 之後照正常流程寫入工時，所以報表與工單狀態都會歸到主管身上。
  */
-async function handOverToSupervisor(conn,task,record,user){
+async function handOverToSupervisor(conn,task,record,user,modifiedAt){
   if(record.status!=='waiting_upload'||record.completedAt!=null)throw statusError(403,'請先接手任務再進行後續處理');
-  return takeOverWorkOrder(conn,task,user,{timingId:record.id,startedAt:record.startedAt});
+  return takeOverWorkOrder(conn,task,user,{timingId:record.id,startedAt:record.startedAt,modifiedAt});
 }
 
 async function storeRecord(conn,record,user,logs){
@@ -67,11 +68,14 @@ async function storeRecord(conn,record,user,logs){
   const title=task?.title||String(record.title||'').trim().slice(0,300);
   if(!title||(!task&&!/^(repair|emergency)-/.test(record.taskId)))throw statusError(400,'找不到計時任務');
   let {owner,priorOwner}=ownership(task,record,user);
+  const modifiedAt=mutationTime(record.clientModifiedAt,mutationTime(record.completedAt,mutationTime(record.startedAt)));
+  const superseded=Boolean(task && owner && record.clientModifiedAt && modifiedAt<Number(task.lastModifiedAt));
   const historical=!owner&&!priorOwner&&!existing&&handledBefore(task,user);
   if(task&&!owner&&!priorOwner&&!existing&&!historical){
     // 主管可以直接接手；其他帳號一律擋下，避免代為完成或工時歸錯人。
     if(user.supervisor!==true)throw statusError(403,'此任務已改派給其他人，請聯絡主管');
-    task=await handOverToSupervisor(conn,task,record,user);
+    assertLatestMutation(task,modifiedAt);
+    task=await handOverToSupervisor(conn,task,record,user,modifiedAt);
     owner=true;
   }
   await conn.query(`INSERT INTO public.task_work_times(id,task_id,task_title,task_kind,account,employee_name,started_at,completed_at,revision,status,paused_ms,paused_at)
@@ -79,10 +83,10 @@ async function storeRecord(conn,record,user,logs){
     WHERE task_work_times.revision<EXCLUDED.revision AND task_work_times.completed_at IS NULL`,
   [record.id,record.taskId,title,task?taskKind(task):'nonroutine',record.account,user.username,record.startedAt,record.completedAt,record.revision,record.status,record.pausedMs || 0,record.pausedAt || null]);
   // Only the current owner may move the work order itself; 補傳的歷史紀錄只寫入工時表。
-  if(task&&owner&&(!existing||existing.revision<record.revision)&&!existing?.completed_at){
+  if(task&&owner&&modifiedAt>(task.lastModifiedAt||0)&&(!existing||existing.revision<record.revision)&&!existing?.completed_at){
     // Never let an older start/upload retry undo a completed work order.
-    if(task.status!=='done'||record.status==='done'){
-      const updated={...task,mobileStatus:record.status,status:record.status==='done'?'done':'progress',
+    if(record.clientModifiedAt || task.status!=='done'||record.status==='done'){
+      const updated={...task,lastModifiedAt:modifiedAt,lastModifiedBy:user.username,mobileStatus:record.status,status:record.status==='done'?'done':'progress',
         acceptedAt:record.startedAt,completedAt:record.completedAt,
         timeline:[...(task.timeline||[]),{time:record.completedAt||record.startedAt||Date.now(),text:`${user.username}：${record.status==='done'?'標記完成':record.status==='uploaded'?'已上傳':'接取任務'}`} ]};
       await conn.query('UPDATE public.work_orders SET payload=$1,updated_at=$2 WHERE id=$3',[JSON.stringify(updated),Date.now(),task.id]);
@@ -98,7 +102,7 @@ async function storeRecord(conn,record,user,logs){
       handler:user.username,account:user.account,pausedMs:record.pausedMs,
     });
   }
-  return historical?{id:record.id,revision:record.revision,historical:true}:{id:record.id,revision:record.revision};
+  return {id:record.id,revision:record.revision,...(historical?{historical:true}:{}),...(superseded?{currentTask:task}:{})};
 }
 
 workTimingRouter.get('/work-times/capabilities',requireSession,(_req,res)=>res.json({pauseTiming:true}));
