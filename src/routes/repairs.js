@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { keepTask } from '../taskRetention.js';
 import { withDb, withDispatchTransaction } from '../db.js';
 import { requireSession } from '../authSessions.js';
 import { syncCompletedTaskLogs } from '../taskLogSync.js';
@@ -42,7 +43,7 @@ async function insertRepair(conn, body, user, legacy = false) {
 }
 repairsRouter.get('/repairs', run(async (req,res) => {
   const rows = await withDb(c => c.query('SELECT payload,revision FROM public.repair_tasks WHERE $1::boolean OR payload->>\'assignedToId\'=$2 ORDER BY updated_at DESC', [req.authUser.supervisor === true, String(req.authUser.account)]));
-  res.set('Cache-Control','no-store').json({ tasks: rows.map(taskFrom) });
+  res.set('Cache-Control','no-store').json({ tasks: rows.map(taskFrom).filter(task=>keepTask(task)) });
 }));
 repairsRouter.post('/repairs', run(async (req,res) => {
   const task = await withDispatchTransaction(c => insertRepair(c,req.body,req.authUser));

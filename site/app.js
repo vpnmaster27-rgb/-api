@@ -249,7 +249,10 @@
   function normalizeWorkspaceData(data) {
     data.properties = JSON.parse(JSON.stringify(seedProperties));
     delete data.vendors;
-    data.workOrders = (data.workOrders || []).map(normalizeWorkOrder);
+    data.workOrders = (data.workOrders || []).filter(order => {
+      const completedAt=Number(order.completedAt);
+      return (order.status!=='done'&&order.mobileStatus!=='done')||!completedAt||Date.now()<completedAt+14*86400000;
+    }).map(normalizeWorkOrder);
     return data;
   }
 

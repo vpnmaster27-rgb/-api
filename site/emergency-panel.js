@@ -12,6 +12,7 @@ window.EmergencyPanel={mount(main,{apiBase}){
   }
   function draw(){
     if(!main.isConnected)return;
+    tasks=tasks.filter(task=>(task.status!=='done'&&task.mobileStatus!=='done')||!Number(task.completedAt)||Date.now()<Number(task.completedAt)+14*86400000);
     const shown=tasks.filter(task=>(task.mobileStatus||task.status)===filter);
     main.innerHTML=`<section><div class="view-head"><div><h2>緊急異常任務</h2><p>目前操作身分：系統管理員</p></div></div>
       <div class="toolbar">${Object.entries(labels).map(([key,label])=>`<button class="btn ${filter===key?'btn-primary':'btn-ghost'}" data-filter="${key}">${label}（${tasks.filter(t=>(t.mobileStatus||t.status)===key).length}）</button>`).join('')}<button class="btn btn-ghost" id="emergency-refresh">重新整理</button></div>

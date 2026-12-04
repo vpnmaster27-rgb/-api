@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { Router } from 'express';
+import { keepTask } from '../taskRetention.js';
 import { requireSession } from '../authSessions.js';
 import { takeOverWorkOrder } from '../supervisorTakeover.js';
 import { withDb, withDispatchTransaction } from '../db.js';
@@ -51,7 +52,7 @@ async function readTasks(conn) {
   const tasks = (rows ?? []).flatMap((row) => {
     try {
       const task = JSON.parse(String(row.payload ?? ''));
-      return validTask(task) ? [withoutFormData(task)] : [];
+      return validTask(task) && keepTask(task) ? [withoutFormData(task)] : [];
     } catch {
       return [];
     }
@@ -146,8 +147,7 @@ function markForToday(task) {
 }
 
 function completedRetentionHours() {
-  const configured = Number(process.env.APP_COMPLETED_TASK_RETENTION_HOURS ?? 0);
-  return Number.isFinite(configured) && configured > 0 ? configured : 0;
+  return 14 * 24;
 }
 
 function isVisibleInApp(task, now = Date.now()) {

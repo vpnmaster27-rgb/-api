@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { keepTask } from '../taskRetention.js';
 import { withDb,withDispatchTransaction } from '../db.js';
 import { requireSession } from '../authSessions.js';
 import { syncCompletedTaskLogs } from '../taskLogSync.js';
@@ -26,7 +27,7 @@ const listEmergencies=run(async(req,res)=>{
     WHERE $1::boolean OR payload->>'assignedToId'=$2
       OR ((payload->>'assignedToId') IS NULL AND status IN ('OPEN','UNASSIGNED'))
     ORDER BY updated_at DESC,id`,[req.authUser.supervisor===true,String(req.authUser.account)]));
-  res.set('Cache-Control','no-store').json({tasks:rows.map(taskFrom)});
+  res.set('Cache-Control','no-store').json({tasks:rows.map(taskFrom).filter(task=>keepTask(task))});
 });
 emergenciesRouter.get('/emergencies',listEmergencies);
 emergenciesRouter.get('/web/emergencies',listEmergencies);
