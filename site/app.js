@@ -84,6 +84,7 @@
   let kanbanSyncSequence = 0;
   let taskSyncQueue = Promise.resolve();
   let backgroundTaskRefresh = false;
+  let initialTasksLoading = true;
 
   /* ---------- 時間輔助 ---------- */
   const now = Date.now();
@@ -264,7 +265,7 @@
 
   async function bootstrapSharedTasks() {
     try {
-      let response = await fetch(TASK_API, { cache: "no-store" });
+      let response = await fetch(TASK_API, { cache: "no-store", signal: AbortSignal.timeout(20000) });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       let payload = await response.json();
       if (!Array.isArray(payload.tasks)) throw new Error("任務 API 回應格式不正確");
@@ -277,11 +278,12 @@
         response = await fetch(`${TASK_API}/initialize`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
+          signal: AbortSignal.timeout(20000),
           body: JSON.stringify({ tasks: db.workOrders.map(sharedTask) }),
         });
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         try { localStorage.setItem(TASK_MIGRATION_KEY, "1"); } catch { /* 無 localStorage 時仍可讀取工單 */ }
-        response = await fetch(TASK_API, { cache: "no-store" });
+        response = await fetch(TASK_API, { cache: "no-store", signal: AbortSignal.timeout(20000) });
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         payload = await response.json();
       }
@@ -370,6 +372,7 @@
     queueTaskSync();
   }
   function resetData() {
+    if (initialTasksLoading) return toast("工單正在同步，請稍後再試", "warn");
     db = freshData();
     save();
   }
@@ -2057,7 +2060,7 @@
 
   async function refreshAutomationRoster() {
     try {
-      const response = await fetch(`${API_BASE}/api/users`, { cache: "no-store", headers: { Accept: "application/json" } });
+      const response = await fetch(`${API_BASE}/api/users`, { cache: "no-store", headers: { Accept: "application/json" }, signal: AbortSignal.timeout(15000) });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const payload = await response.json();
       roster.users = Array.isArray(payload.users) ? payload.users : [];
@@ -2281,6 +2284,7 @@
 
   /* ---------- 新增工單彈窗（含自動派工推薦） ---------- */
   function openNewWorkOrderModal({ caseType = "repair" } = {}) {
+    if (initialTasksLoading) return toast("工單正在同步，請稍後再新增", "warn");
     const isEmergency = caseType === "emergency";
     const caseLabel = isEmergency ? "緊急通報案件" : "叫修案件";
     const overlay = document.createElement("div");
@@ -2424,21 +2428,40 @@
   restoreActiveView();
   initTheme();
   readRosterCache();
-  // First load completes before editing; subsequent refreshes wait for idle UI.
-  $("#app").innerHTML = '<div class="startup-screen" role="status" aria-live="polite">正在載入最新工單與人員資料…</div>';
-  taskSyncQueue = Promise.allSettled([
-    refreshAutomationRoster(),
-    bootstrapSharedTasks(),
-    loadOfficialCalendars(),
-  ]).then((results) => {
+  const cachedCalendars = window.DispatchCalendar.readCached?.() || [];
+  for (const calendar of cachedCalendars) HOLIDAYS_BY_YEAR[calendar.year] = new Set(calendar.holidays);
+  render();
+
+  // Each result updates its own data. Keep an open form intact until it closes.
+  function repaintAfterSync(relevantViews) {
+    if (!relevantViews.includes(state.view)) return;
+    if (taskRefreshBlocked()) {
+      if (document.visibilityState === "hidden") {
+        document.addEventListener("visibilitychange", () => repaintAfterSync(relevantViews), { once: true });
+      } else {
+        setTimeout(() => repaintAfterSync(relevantViews), 500);
+      }
+      return;
+    }
     render();
-    if (results[0].status === "rejected") toast(results[0].reason.message, "warn");
-    if (results[2].status === "rejected") toast(results[2].reason.message, "warn");
-    setInterval(() => void refreshSharedTasksInBackground(), 30000);
-    window.addEventListener("focus", () => void refreshSharedTasksInBackground());
-    document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "visible") void refreshSharedTasksInBackground();
-    });
+  }
+
+  taskSyncQueue = bootstrapSharedTasks().finally(() => {
+    initialTasksLoading = false;
+    repaintAfterSync(["dashboard", "workorders", "kanban", "schedule", "technicians", "reports"]);
+    if (kanbanSyncError) toast(kanbanSyncError, "warn");
+  });
+  void refreshAutomationRoster().then(() => {
+    repaintAfterSync(["dashboard", "workorders", "kanban", "schedule", "technicians", "reports"]);
+  }).catch(error => toast(error.message, "warn"));
+  void loadOfficialCalendars().then(calendars => {
+    if (calendars !== cachedCalendars) repaintAfterSync(["schedule"]);
+  }).catch(error => toast(error.message, "warn"));
+
+  setInterval(() => void refreshSharedTasksInBackground(), 30000);
+  window.addEventListener("focus", () => void refreshSharedTasksInBackground());
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") void refreshSharedTasksInBackground();
   });
 })();
 
