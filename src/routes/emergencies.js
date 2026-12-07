@@ -26,11 +26,23 @@ const uuid=id=>{
 const listEmergencies=run(async(req,res)=>{
   const rows=await withDb(c=>c.query(`SELECT payload,revision FROM public.emergency_tasks
     WHERE CASE WHEN payload->>'sensorTest'='true'
-      THEN $3::boolean AND payload->>'sensorVisible'='true'
+      THEN ($3::boolean OR $4::boolean) AND payload->>'sensorVisible'='true'
       ELSE ($1::boolean OR payload->>'assignedToId'=$2
         OR ((payload->>'assignedToId') IS NULL AND status IN ('OPEN','UNASSIGNED'))) END
-    ORDER BY updated_at DESC,id`,[req.authUser.supervisor===true,String(req.authUser.account),isTestOperator(req.authUser)]));
-  res.set('Cache-Control','no-store').json({tasks:rows.map(taskFrom).filter(task=>keepTask(task))});
+    ORDER BY updated_at DESC,id`,[req.authUser.supervisor===true,String(req.authUser.account),isTestOperator(req.authUser),req.webAdministrator===true]));
+  const tasks=rows.map(taskFrom).filter(task=>keepTask(task));
+  const result={tasks};
+  if(req.webAdministrator){
+    result.tasks=tasks.filter(task=>task.sensorTest!==true);
+    // This Web list can be read without a session. Omit drafts, review notes, and employee data.
+    result.sensorTasks=tasks.filter(task=>task.sensorTest===true).map(task=>({
+      title:task.title,equipmentId:task.equipmentId,sensorId:task.sensorId,level:task.sensorLevel,
+      status:task.mobileStatus,phase:task.sensorCase?.phase,assigned:task.assignedToId!=null,
+      signals:(task.sensorCase?.history||[]).filter(event=>event.type==='signal'&&event.from!==event.to)
+        .map(({at,from,to})=>({at,from,to})),
+    }));
+  }
+  res.set('Cache-Control','no-store').json(result);
 });
 emergenciesRouter.get('/emergencies',listEmergencies);
 emergenciesRouter.get('/web/emergencies',listEmergencies);
