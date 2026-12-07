@@ -13,7 +13,7 @@ export async function dispatchTasksForDate(dateKey = taipeiDateKey()) {
     for (const row of rows ?? []) {
       let task;
       try { task = JSON.parse(String(row.payload ?? '')); } catch { continue; }
-      if (taskStartDateKey(task) !== dateKey || task.mobileDispatchDate === dateKey) continue;
+      if (taskStartDateKey(task) !== dateKey || task.mobileDispatchDate === dateKey || task.assignmentSource === 'schedule_pending') continue;
       const updated = { ...task, mobileDispatchDate: dateKey };
       await conn.query(
         'UPDATE public.work_orders SET payload = $1, updated_at = $2 WHERE id = $3',

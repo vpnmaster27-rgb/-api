@@ -27,10 +27,17 @@ test('schedule prefers working members without shrinking round membership or adm
   const chosen=chooseRotation(state,people,new Map(),new Map(),()=>0,new Set(['3','4']));
   assert.equal(chosen.account,3);assert.deepEqual(state.members,['1','2','3']);
   assert.deepEqual(state.used,['1','3']);assert.equal(state.round,1);
-  assert.equal(chooseRotation(state,people,new Map(),new Map(),()=>0,new Set(['3','4'])).account,2);
-  assert.equal(state.round,1,'off-duty original still consumes this round before supervisor routing');
+  assert.equal(chooseRotation(state,people,new Map(),new Map(),()=>0,new Set(['3','4'])).account,3);
+  assert.deepEqual(state.used,['1','3'],'repeat working member without consuming off-duty member or admitting newcomer early');
+  assert.equal(chooseRotation(state,people,new Map(),new Map(),()=>0,new Set(['2'])).account,2);
+  assert.equal(state.round,1);
   const next=chooseRotation(state,people,new Map(),new Map(),()=>0,new Set(['4']));
   assert.equal(next.account,4);assert.equal(state.round,2);
+});
+test('all-off day neither selects anyone nor consumes or advances the round',()=>{
+  const state={round:1,members:['1','2'],used:['1','2']};
+  assert.equal(chooseRotation(state,people,new Map(),new Map(),()=>0,new Set()),null);
+  assert.equal(state.round,1);assert.deepEqual(state.used,['1','2']);
 });
 test('scheduled leave and missing employee cell override clock-in; missing date uses original DB flag',async()=>{
   const conn=(present,shift)=>({query:async sql=>sql.includes('SELECT is_present')?[{is_present:present}]:shift});

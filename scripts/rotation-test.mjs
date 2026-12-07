@@ -30,7 +30,7 @@ test('daily uniqueness is preferred, strict per-task round takes precedence', ()
   assert.equal(choose({round:1,members:['1','2'],used:['2']},people,new Map([['1',1]])).username,'A');
 });
 
-test('monthly shift plans route remaining off-duty member to supervisor and do not consume preview rounds',async()=>{
+test('monthly shifts repeat a working member instead of selecting the remaining off-duty member',async()=>{
   const db=fakeDatabase();
   db.scheduleDays.set('2030-01-01','file1');db.scheduleDays.set('2030-01-02','file1');
   db.shifts=[{date:'2030-01-01',account:1,is_working:true,shift_code:'D1'},
@@ -43,11 +43,30 @@ test('monthly shift plans route remaining off-duty member to supervisor and do n
   db.tasks.set('future',{...template,id:'future',startAt:'2030-01-02'});
   await rotateScheduledTasks(db,'2030-01-01',true);
   const actual=db.tasks.get('off-original'),preview=db.tasks.get('future');
-  assert.equal(actual.autoAssignment.account,4);assert.equal(actual.autoAssignment.scheduledWorking,false);
-  assert.equal(actual.assignedAccount,115070);assert.equal(actual.mobileStatus,'unassigned');
+  assert.equal(actual.autoAssignment.account,1);assert.equal(actual.autoAssignment.scheduledWorking,true);
+  assert.equal(actual.assignedAccount,1);assert.notEqual(actual.mobileStatus,'unassigned');
   assert.equal(db.logs.size,1);assert.equal(preview.autoAssignment.account,1);
-  assert.equal(preview.autoAssignment.round,2);assert.equal(preview.autoAssignment.preview,true);
-  assert.equal(db.states.get(key).round,1);assert.deepEqual(db.states.get(key).used,['1','2','3','4']);
+  assert.equal(preview.autoAssignment.round,1);assert.equal(preview.autoAssignment.preview,true);
+  assert.equal(db.states.get(key).round,1);assert.deepEqual(db.states.get(key).used,['1','2','3']);
+});
+
+test('only scheduled-but-absent actual recipient goes to supervisor; all-off plan stays unassigned without supervisor',async()=>{
+  const db=fakeDatabase();db.people[3].is_present=false;
+  db.scheduleDays.set('2030-01-01','file');db.scheduleDays.set('2030-01-02','file');
+  db.shifts=[{date:'2030-01-01',account:4,is_working:true,shift_code:'D1'}];
+  const template={title:'water',propertyId:'p7',automationRuleId:'maintenance-45-items',hours:1,status:'pending'};
+  const key=rotationKey(template);db.states.set(key,{round:1,members:['1','2','3','4'],used:['1','2','3']});
+  db.tasks.set('absent',{...template,id:'absent',startAt:'2030-01-01'});
+  db.tasks.set('all-off',{...template,id:'all-off',startAt:'2030-01-02',assignedAccount:2});
+  await rotateScheduledTasks(db,'2030-01-01',true);
+  assert.equal(db.tasks.get('absent').autoAssignment.account,4);
+  assert.equal(db.tasks.get('absent').autoAssignment.scheduledWorking,true);
+  assert.equal(db.tasks.get('absent').assignedAccount,115070);
+  assert.equal(db.tasks.get('absent').mobileStatus,'unassigned');
+  assert.equal(db.tasks.get('all-off').assignmentSource,'schedule_pending');
+  assert.equal(db.tasks.get('all-off').assignedAccount,null);
+  assert.notEqual(db.tasks.get('all-off').mobileStatus,'unassigned');
+  assert.deepEqual(db.states.get(key).used,['1','2','3','4']);
 });
 
 test('schedule import preview scope leaves uncovered dates and manual/active tasks unchanged',async()=>{

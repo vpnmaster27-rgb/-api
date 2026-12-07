@@ -11,13 +11,15 @@ export function remainingMembers(state, accounts) {
 }
 
 export function chooseRotation(state, people, daily, hours, random = Math.random, scheduledAccounts = null) {
+  if(scheduledAccounts&&!people.some(person=>scheduledAccounts.has(String(person.account))))return null;
   const remaining = new Set(remainingMembers(state, people.map(p => p.account)));
   let candidates = people.filter(p => remaining.has(String(p.account)));
   if(scheduledAccounts){
     const working=candidates.filter(p=>scheduledAccounts.has(String(p.account)));
-    // Preserve strict rounds. If nobody remaining works today, the original
-    // recipient still uses a turn and attendance routes the task to a supervisor.
-    if(working.length)candidates=working;
+    // A planned day off never consumes a turn. If all working round members
+    // already handled this task, repeat among them until the others return.
+    candidates=working.length?working:people.filter(person=>scheduledAccounts.has(String(person.account))
+      &&state.members.includes(String(person.account)));
   }
   const unusedToday = candidates.filter(p => !daily.has(String(p.account)));
   if (unusedToday.length) candidates = unusedToday;
@@ -27,7 +29,7 @@ export function chooseRotation(state, people, daily, hours, random = Math.random
     || a.tie - b.tie);
   if (!candidates.length) return null;
   const person = candidates[0].person;
-  state.used.push(String(person.account));
+  if(!state.used.includes(String(person.account)))state.used.push(String(person.account));
   return person;
 }
 

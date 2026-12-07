@@ -78,7 +78,16 @@ export async function rotateScheduledTasks(conn, dateKey, dispatchToday = false,
     const random = () => createHash('sha256').update(`${task.id}:${state.round || 1}:${nonce++}`).digest().readUInt32BE(0) / 4294967296;
     const scheduledAccounts=schedule.days.has(date)?new Set(people.filter(p=>schedule.entries.get(`${date}:${p.account}`)?.is_working===true).map(p=>String(p.account))):null;
     const person = chooseRotation(state, people, dailyFor(date), hours, random,scheduledAccounts);
-    if (!person) continue;
+    if (!person) {
+      if(scheduledAccounts){
+        const waiting={...task,technicianId:null,technicianName:null,assignedTo:null,assignedToId:null,assignedAccount:null,
+          assignedSupervisor:false,assignmentSource:'schedule_pending',unassignedReason:null,status:'pending',mobileStatus:'todo',
+          autoAssignment:{account:null,round:state.round,date,preview:!actual,scheduleDigest:schedule.days.get(date),reason:'no_scheduled_candidate'}};
+        delete waiting.mobileDispatchDate;
+        if(JSON.stringify(waiting)!==JSON.stringify(task))await conn.query('UPDATE public.work_orders SET payload=$1,updated_at=$2 WHERE id=$3',[JSON.stringify(waiting),Date.now(),task.id]);
+      }
+      continue;
+    }
     states.set(key,state);
     occupy(date,person.account,task.hours);
     const shift=schedule.entries.get(`${date}:${person.account}`);
@@ -91,9 +100,6 @@ export async function rotateScheduledTasks(conn, dateKey, dispatchToday = false,
     });
     if(task.assignmentSource==='automatic_supervisor')Object.assign(next,{assignmentSource:'automatic_schedule',assignedSupervisor:false,
       unassignedReason:null,status:'pending',mobileStatus:'todo'});
-    if(!actual&&scheduledAccounts){
-      if(!assignment.scheduledWorking)next=applyAttendanceResult(next,false,await attendanceSupervisor(conn));
-    }
     if (actual) {
       const present = await attendanceCheck(conn, person.account, dateKey);
       const supervisor = !present && !task.transferredAt && !task.assignedBy ? await attendanceSupervisor(conn) : null;
