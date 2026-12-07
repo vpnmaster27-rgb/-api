@@ -127,6 +127,12 @@ test('stale employee upload cannot overwrite supervisor unassigned state',async(
   assert.equal(after.mobileStatus,'todo');
   assert.equal(after.assignmentSource,'automatic_return');
   assert.equal(after.attendanceReturnDate,'2026-12-02');
+  const scheduled={...previous,assignmentSource:'automatic_schedule',mobileDispatchDate:undefined,
+    assignedAccount:103008,assignedTo:'陳文鑫',mobileStatus:'todo',autoAssignment:{account:103008,preview:true,scheduleDigest:'current-file'}};
+  const scheduleConn={async query(sql){if(sql.startsWith('SELECT payload'))return [{payload:JSON.stringify(scheduled)}];return [{id:'test'}];}};
+  const refreshed=await context.saveTask(scheduleConn,{...scheduled,assignedAccount:115035,assignedTo:'舊班表人員'});
+  assert.equal(refreshed.assignedAccount,103008);
+  assert.equal(refreshed.assignedTo,'陳文鑫');
 });
 
 test('supervisor manual transfers remain todo even when overdue; automatic transfers stay unassigned',()=>{

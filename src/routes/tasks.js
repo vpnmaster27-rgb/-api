@@ -85,7 +85,7 @@ async function upsertTask(conn, task, catalog, completions, mutation) {
       }
       // Neither a stale plan nor an ordinary status update can rewrite who
       // received an actual automatic dispatch. Manual transfers use their endpoint.
-      if (previous.mobileDispatchDate || previous.transferredAt || previous.assignedBy) {
+      if (previous.mobileDispatchDate || previous.transferredAt || previous.assignedBy || previous.autoAssignment.scheduleDigest) {
         for (const key of ['technicianId','technicianName','assignedTo','assignedToId','assignedAccount','assignedBy','mobileDispatchDate','assignmentSource','assignedSupervisor','unassignedReason','attendanceReturnedAt','attendanceReturnDate']) {
           if (previous[key] !== undefined) savedTask[key] = previous[key];
         }
