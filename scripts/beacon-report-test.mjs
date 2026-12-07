@@ -31,6 +31,8 @@ assert.equal(finished.timeline.at(-1).reviewer,'主管乙');
 assert.equal(pending.approvedAt,null);assert.equal(pending.durationMs,null);
 assert(!JSON.stringify(reports).includes('Private'),'drafts and rejection notes are not exposed');
 assert.equal(isBeaconTask({title:'普通叫修'}),false);
+const old=summarizeBeaconReports([{id:'old',title:'【測試】烽火台黃燈｜舊資料'}])[0];
+assert.equal(old.historyAvailable,false);assert.equal(old.durationMs,null);
 const missing=summarizeBeaconReports([{...tasks[0],sensorCase:{history:[event('signal',0,{from:'RED',to:'YELLOW'}),event('clear',1000,{level:'YELLOW'})]}}])[0];
 assert.equal(missing.receivedAt,null);assert.equal(missing.durationMs,null,'missing reception is not inferred');
 const otherEquipment=summarizeBeaconReports([...tasks,{...tasks[0],equipmentId:'DEMO-02'}]);assert.equal(otherEquipment.length,4);
@@ -41,7 +43,10 @@ const conn={async query(sql){
   if(sql.includes('FROM public.work_orders'))return [{payload:JSON.stringify({id:'routine',title:'保養',cycle:'月'})}];
   if(sql.includes('FROM public.repair_tasks'))return [];
   if(sql.includes('FROM public.emergency_tasks'))return tasks.map(payload=>({payload}));
-  if(sql.includes('FROM public.task_work_times'))return [{task_id:'sensor-0',task_title:'烽火台',task_kind:'nonroutine',account:1,employee_name:'人員',started_at:start,completed_at:start+70000,status:'done'}];
+  if(sql.includes('FROM public.task_work_times'))return [
+    {task_id:'sensor-0',task_title:'烽火台',task_kind:'nonroutine',account:1,employee_name:'人員',started_at:start,completed_at:start+70000,status:'done'},
+    {task_id:'old',task_title:'【測試】烽火台黃燈｜舊資料',task_kind:'nonroutine',account:1,employee_name:'人員',started_at:start,completed_at:start+70000,status:'done'},
+  ];
   throw Error('Unexpected query: '+sql);
 }};
 const route=fs.readFileSync(new URL('../src/routes/workTiming.js',import.meta.url),'utf8').replace(/^import .*;\r?\n/gm,'').replace('export const workTimingRouter','const workTimingRouter');
@@ -51,7 +56,7 @@ const server=express().use('/api',backend.router).listen(0,'127.0.0.1');await ne
 let data;
 try{
   const response=await fetch(`http://127.0.0.1:${server.address().port}/api/reports/task-durations`);
-  assert.equal(response.status,200);data=await response.json();assert.equal(data.beaconReports.length,2);
+  assert.equal(response.status,200);data=await response.json();assert.equal(data.beaconReports.length,3);
   assert.deepEqual(data.groups.map(group=>group.title),['保養'],'sensor tasks are excluded from ordinary report groups');
 }finally{await new Promise(resolve=>server.close(resolve));}
 
@@ -63,6 +68,7 @@ vm.runInContext(helpers,frontend);
 const html=frontend.renderBeaconReports(data.beaconReports,'');
 assert(html.includes('烽火台任務歷程'));assert(html.includes('收到需派發任務的信號'));assert(html.includes('主管覆核退回'));assert(html.includes('主管覆核通過'));
 assert(html.includes('1 分 10 秒'));assert(html.includes('尚未結束'));assert(html.includes('閃紅燈'));assert(html.includes('2026/12/07'));
+assert(html.includes('缺少歷程，無法計算'));
 assert(frontend.renderBeaconReports(data.beaconReports,'不存在').includes('沒有符合搜尋'));
 assert.equal(frontend.beaconDuration(86461000),'1 天 1 分 1 秒');assert.equal(frontend.beaconDuration(null),'—');
 console.log('PASS: multi-lamp deduplication, multiple cycles/changes, reject/resubmit/approval, exact elapsed duration, unfinished/missing history, API separation, search and Taipei report rendering.');

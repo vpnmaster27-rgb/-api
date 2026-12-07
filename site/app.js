@@ -2051,10 +2051,11 @@
         <summary>${escapeHtml(report.title)}${report.isTest ? ' <span class="cell-sub">（測試事件）</span>' : ''}</summary>
         <div class="card-body beacon-report-summary">
           <div>首次收到信號：${beaconTimestamp(report.receivedAt)}　${report.initialLevel == null ? '（當下燈號未記錄）' : beaconLight(report.initialLevel)}</div>
-          <div>主管覆核通過：${report.approvedAt == null ? '尚未覆核完成' : beaconTimestamp(report.approvedAt)}</div>
-          <div><strong>開始至結束總時長：${report.approvedAt == null ? '尚未結束' : beaconDuration(report.durationMs)}</strong></div>
+          <div>主管覆核通過：${report.historyAvailable === false ? '未記錄' : report.approvedAt == null ? '尚未覆核完成' : beaconTimestamp(report.approvedAt)}</div>
+          <div><strong>開始至結束總時長：${report.historyAvailable === false ? '缺少歷程，無法計算' : report.approvedAt == null ? '尚未結束' : beaconDuration(report.durationMs)}</strong></div>
           ${report.receivedAt == null ? '<div role="status">缺少首次信號紀錄，無法計算完整總時長。</div>' : ''}
         </div>
+        ${report.historyAvailable === false ? '<div class="card-body" role="status">此舊版任務未保存可用的燈號及主管覆核歷程。</div>' : ''}
         <div class="table-wrap"><table class="data"><thead><tr><th>事件</th><th>時間</th><th>當下燈號</th><th>覆核人員</th></tr></thead><tbody>
           ${(report.timeline || []).map(event => `<tr><td>${eventLabels[event.type] || escapeHtml(event.type)}</td><td>${beaconTimestamp(event.at)}</td>
             <td>${event.type === 'light_changed' ? beaconLight(event.from) + ' → ' : ''}${beaconLight(event.level)}${event.type === 'review_approved' ? ' → 熄燈' : ''}</td>

@@ -1,4 +1,5 @@
-export const isBeaconTask = task => task?.sensorTest === true || Boolean(task?.sensorCase && task?.sensorId);
+export const isBeaconTask = task => task?.sensorTest === true || Boolean(task?.sensorCase && task?.sensorId)
+  || /^(?:【測試】)?烽火台/.test(String(task?.title || '')) || /^(?:【測試】)?烽火台/.test(String(task?.category || ''));
 
 const timestamp = value => {
   if (value == null || value === '') return null;
@@ -9,7 +10,14 @@ const timestamp = value => {
 // Three lamp-specific tasks share one history. Report each actual incident cycle once.
 export function summarizeBeaconReports(tasks) {
   const groups = new Map();
+  const legacy = new Map();
   for (const task of tasks.filter(isBeaconTask)) {
+    if (!task.sensorCase && task.id != null) {
+      const id = `legacy:${task.id}`;
+      legacy.set(id, { id, title: task.title || '烽火台歷史任務', equipmentId: task.equipmentId ?? null, sensorId: task.sensorId ?? null,
+        cycle: null, isTest: task.sensorTest === true || String(task.title || '').startsWith('【測試】'), historyAvailable: false,
+        receivedAt: null, initialLevel: null, approvedAt: null, durationMs: null, timeline: [] });
+    }
     const equipmentId = String(task.equipmentId || '未記錄設備');
     const sensorId = String(task.sensorId || '未記錄感測器');
     for (const event of Array.isArray(task.sensorCase?.history) ? task.sensorCase.history : []) {
@@ -22,7 +30,7 @@ export function summarizeBeaconReports(tasks) {
       group.events.set(JSON.stringify(event), { ...event, at });
     }
   }
-  return [...groups.entries()].map(([id, group]) => {
+  const reports = [...groups.entries()].map(([id, group]) => {
     const events = [...group.events.values()].sort((a, b) => a.at - b.at);
     const first = events.find(event => event.type === 'signal' && event.from == null);
     const timeline = [];
@@ -48,5 +56,6 @@ export function summarizeBeaconReports(tasks) {
       durationMs: receivedAt != null && approvedAt != null && approvedAt >= receivedAt ? approvedAt - receivedAt : null,
       timeline,
     };
-  }).sort((a, b) => (b.receivedAt ?? 0) - (a.receivedAt ?? 0) || a.id.localeCompare(b.id));
+  });
+  return [...reports, ...legacy.values()].sort((a, b) => (b.receivedAt ?? 0) - (a.receivedAt ?? 0) || a.id.localeCompare(b.id));
 }
