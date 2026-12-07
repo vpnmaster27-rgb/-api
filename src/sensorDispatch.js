@@ -129,7 +129,7 @@ export async function sensorAction(conn, sensor, action, body, operator, present
         if (action === 'submit') {
           state.phase = 'review';
           state.reviewNote = '';
-          record('submit', { level: state.level, text: state.draft });
+          record('submit', { level: state.level, text: state.draft, by: operator.username });
         }
       } else if (action === 'reject' || action === 'approve') {
         check(state.phase === 'review', '目前沒有可覆核的工單。');
@@ -137,7 +137,7 @@ export async function sensorAction(conn, sensor, action, body, operator, present
           check(typeof body.note === 'string' && !!body.note.trim() && body.note.length <= 500, '請提供退回原因，最多 500 字。', 400);
           state.phase = 'in_progress';
           state.reviewNote = body.note;
-          record('reject', { note: body.note });
+          record('reject', { note: body.note, by: operator.username });
         } else {
           state.phase = 'done';
           state.completedAt = now;

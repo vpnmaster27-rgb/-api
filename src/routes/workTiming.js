@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { withDb, withDispatchTransaction } from '../db.js';
 import { requireSession } from '../authSessions.js';
 import { taskKind,validateTiming,summarizeTiming } from '../workTiming.js';
+import { isBeaconTask,summarizeBeaconReports } from '../beaconReports.js';
 import { syncCompletedTaskLogs } from '../taskLogSync.js';
 import { takeOverWorkOrder } from '../supervisorTakeover.js';
 import { assertLatestMutation, mutationTime } from '../taskMutation.js';
@@ -145,8 +146,12 @@ workTimingRouter.get('/reports/task-durations',async(_req,res,next)=>{
       for(const row of emergencies)catalog.push(row.payload);
       for(const row of repairs){try{catalog.push(typeof row.payload==='string'?JSON.parse(row.payload):row.payload);}catch{/* Ignore unreadable historical payloads. */}}
       const records=await conn.query('SELECT * FROM public.task_work_times');
-      return summarizeTiming(catalog,people,records);
+      const beaconIds=new Set(catalog.filter(isBeaconTask).map(task=>String(task.id)));
+      return {
+        groups:summarizeTiming(catalog.filter(task=>!isBeaconTask(task)),people,records.filter(record=>!beaconIds.has(String(record.task_id)))),
+        beaconReports:summarizeBeaconReports(catalog),
+      };
     });
-    res.set('Cache-Control','no-store').json({groups:result,generatedAt:Date.now()});
+    res.set('Cache-Control','no-store').json({...result,generatedAt:Date.now()});
   }catch(error){next(error);}
 });

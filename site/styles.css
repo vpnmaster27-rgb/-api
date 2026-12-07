@@ -385,6 +385,12 @@ button.stat-card:focus-visible { outline: 2px solid var(--primary); outline-offs
 .badge-soft-green { background: var(--success-soft); color: #047857; }
 .badge-soft-red { background: var(--danger-soft); color: var(--danger); }
 .badge-soft-gray { background: var(--surface-3); color: #4b5563; }
+.beacon-light { display: inline-block; padding: 3px 9px; border-radius: 999px; font-weight: 600; white-space: nowrap; }
+.beacon-light-yellow { background: var(--warning-soft); color: #92400e; }
+.beacon-light-red, .beacon-light-flashing-red { background: var(--danger-soft); color: var(--danger); }
+.beacon-light-flashing-red { border: 1px dashed currentColor; }
+.beacon-light-none { background: var(--surface-3); color: var(--text-muted); }
+.beacon-report-summary { display: grid; gap: 10px; overflow-wrap: anywhere; }
 
 /* ---------- 篩選列 ---------- */
 .toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 16px; }

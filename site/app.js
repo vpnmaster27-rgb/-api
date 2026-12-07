@@ -2025,6 +2025,42 @@
     const totalMs=records.reduce((sum,employee)=>sum+Number(employee.totalMs),0);
     return totalMs/count/60000;
   }
+  function beaconTimestamp(value) {
+    if (value == null || !Number.isFinite(new Date(value).getTime())) return "未記錄";
+    return new Date(value).toLocaleString("zh-TW", { timeZone: "Asia/Taipei", hour12: false, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  }
+  function beaconDuration(value) {
+    if (value == null || !Number.isFinite(value) || value < 0) return "—";
+    if (value < 1000) return "不足 1 秒";
+    const seconds = Math.floor(value / 1000);
+    const days = Math.floor(seconds / 86400), hours = Math.floor(seconds % 86400 / 3600);
+    return `${days ? days + " 天 " : ""}${hours ? hours + " 小時 " : ""}${Math.floor(seconds % 3600 / 60)} 分 ${seconds % 60} 秒`;
+  }
+  function beaconLight(level) {
+    const lights = { YELLOW: ["黃燈", "yellow"], FLASHING_RED: ["閃紅燈", "flashing-red"], RED: ["紅燈", "red"] };
+    const [label, tone] = lights[level] || [level || "未亮燈", "none"];
+    return `<span class="beacon-light beacon-light-${tone}">${escapeHtml(label)}</span>`;
+  }
+  function renderBeaconReports(reports, query) {
+    if (!Array.isArray(reports)) return '<section class="duration-section"><h3>烽火台任務歷程</h3><div class="card card-body" role="status">目前無法取得烽火台歷程資料。</div></section>';
+    const matches = reports.filter(report => String(report.title || "").toLocaleLowerCase().includes(query));
+    const eventLabels = { received: "收到需派發任務的信號", light_changed: "燈號變更", submitted: "送主管覆核", review_rejected: "主管覆核退回", review_approved: "主管覆核通過" };
+    return `<section class="duration-section beacon-reports"><h3>烽火台任務歷程</h3>
+      <p class="duration-note">以同一設備、感測器及事件輪次呈現。總時長自首次收到派發信號起算，至主管覆核通過為止，包含等待、處理及覆核時間；所有時間均為台北時間。</p>
+      ${matches.length ? matches.map(report => `<details class="card duration-task">
+        <summary>${escapeHtml(report.title)}${report.isTest ? ' <span class="cell-sub">（測試事件）</span>' : ''}</summary>
+        <div class="card-body beacon-report-summary">
+          <div>首次收到信號：${beaconTimestamp(report.receivedAt)}　${report.initialLevel == null ? '（當下燈號未記錄）' : beaconLight(report.initialLevel)}</div>
+          <div>主管覆核通過：${report.approvedAt == null ? '尚未覆核完成' : beaconTimestamp(report.approvedAt)}</div>
+          <div><strong>開始至結束總時長：${report.approvedAt == null ? '尚未結束' : beaconDuration(report.durationMs)}</strong></div>
+          ${report.receivedAt == null ? '<div role="status">缺少首次信號紀錄，無法計算完整總時長。</div>' : ''}
+        </div>
+        <div class="table-wrap"><table class="data"><thead><tr><th>事件</th><th>時間</th><th>當下燈號</th><th>覆核人員</th></tr></thead><tbody>
+          ${(report.timeline || []).map(event => `<tr><td>${eventLabels[event.type] || escapeHtml(event.type)}</td><td>${beaconTimestamp(event.at)}</td>
+            <td>${event.type === 'light_changed' ? beaconLight(event.from) + ' → ' : ''}${beaconLight(event.level)}${event.type === 'review_approved' ? ' → 熄燈' : ''}</td>
+            <td>${event.type.startsWith('review_') ? escapeHtml(event.reviewer || '未記錄') : '—'}</td></tr>`).join('')}
+        </tbody></table></div></details>`).join('') : `<div class="card card-body">${query ? '沒有符合搜尋的烽火台任務。' : '目前尚無烽火台信號紀錄。'}</div>`}</section>`;
+  }
   async function renderReports() {
     const sequence=++reportRequest,main=$('#main');
     main.innerHTML='<div class="view active"><div class="view-head"><h2>任務處理時長報表</h2></div><div class="card card-body" role="status">正在載入處理時間…</div></div>';
@@ -2056,8 +2092,8 @@
           <button class="btn btn-ghost" type="submit">搜尋</button>
           ${query?'<button class="btn btn-ghost" type="button" id="report-clear">清除搜尋</button>':''}
         </form>
-        <div class="cell-sub" role="status" aria-live="polite">${query?`「${escapeHtml(state.reportQuery)}」搜尋結果：${matches.length} 項任務`:''}</div>
-        <p class="duration-note">點開任務只列出有接取計時紀錄的人員。平均時長僅計算已同步且有完整起訖時間的完成紀錄；不足一分鐘以一分鐘顯示，尚無有效完成紀錄者顯示「—」。非例行任務名稱前顯示台北時間的建立日期。</p>${sections}</div>`;
+        <div class="cell-sub" role="status" aria-live="polite">${query?`「${escapeHtml(state.reportQuery)}」搜尋結果：${matches.length + (Array.isArray(data.beaconReports) ? data.beaconReports.filter(report=>String(report.title||'').toLocaleLowerCase().includes(query)).length : 0)} 項任務`:''}</div>
+        <p class="duration-note">點開任務只列出有接取計時紀錄的人員。平均時長僅計算已同步且有完整起訖時間的完成紀錄；不足一分鐘以一分鐘顯示，尚無有效完成紀錄者顯示「—」。非例行任務名稱前顯示台北時間的建立日期。</p>${sections}${renderBeaconReports(data.beaconReports,query)}</div>`;
       $('#report-search',main).addEventListener('submit',event=>{
         event.preventDefault();
         state.reportQuery=$('#report-q',main).value.trim();
