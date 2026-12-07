@@ -3,9 +3,10 @@ import { taskStartDateKey } from './taskDates.js';
 import { createHash } from 'node:crypto';
 import { isPresentForDispatch, applyAttendanceResult, attendanceSupervisor } from './dispatchAttendance.js';
 import { loadStaffSchedules } from './staffSchedule.js';
+import { loadMechanicalPeople } from './mechanicalStaff.js';
 
 export async function rotateScheduledTasks(conn, dateKey, dispatchToday = false, attendanceCheck = isPresentForDispatch, options = {}) {
-  const people = await conn.query('SELECT id, account, username FROM public.users WHERE supervisor = false ORDER BY id');
+  const people = await loadMechanicalPeople(conn);
   if (!people.length) return 0;
   const schedule=await loadStaffSchedules(conn,dateKey);
   const rows = await conn.query('SELECT id, payload FROM public.work_orders FOR UPDATE');

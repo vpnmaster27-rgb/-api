@@ -4,7 +4,7 @@ import { chooseRotation, rotationKey } from '../src/taskRotation.js';
 import { rotateScheduledTasks } from '../src/rotationDispatch.js';
 import { refreshRosterAssignments } from '../src/rosterRotationWatch.js';
 
-const people = ['A','B','C','D'].map((username,i) => ({ id:i+1,account:i+1,username }));
+const people = ['A','B','C','D'].map((username,i) => ({ id:i+1,account:i+1,username,role:'機電' }));
 const choose = (state, staff=people, daily=new Map()) => chooseRotation(state,staff,daily,new Map(),()=>0);
 
 test('same task must exhaust A B C D before repeating; each task has independent rounds', () => {
@@ -28,6 +28,18 @@ test('new employee enters next round, removed employees do not block rounds', ()
 test('daily uniqueness is preferred, strict per-task round takes precedence', () => {
   assert.equal(choose({},people,new Map([['1',1]])).username,'B');
   assert.equal(choose({round:1,members:['1','2'],used:['2']},people,new Map([['1',1]])).username,'A');
+});
+
+test('new cleaning and security accounts never enter mechanical rotation or trigger its roster rebuild',async()=>{
+  const db=fakeDatabase(),transaction=work=>work(db);
+  db.tasks.set('mechanical',{id:'mechanical',title:'water',automationRuleId:'maintenance-45-items',status:'pending',startAt:'2030-01-01'});
+  assert.equal(await refreshRosterAssignments(transaction),true);
+  db.people.push({id:5,account:5,username:'cleaner',role:'清潔'},{id:6,account:6,username:'security',role:'保全'},
+    {id:7,account:7,username:'admin',role:'管理員'},{id:8,account:8,username:'unset',role:null});
+  assert.equal(await refreshRosterAssignments(transaction),false);
+  await rotateScheduledTasks(db,'2030-01-01',false);
+  const assigned=db.tasks.get('mechanical').autoAssignment;
+  assert.ok(assigned.members.every(account=>Number(account)<=4));assert.ok(assigned.account<=4);
 });
 
 test('monthly shifts repeat a working member instead of selecting the remaining off-duty member',async()=>{
@@ -91,7 +103,7 @@ function fakeDatabase() {
     if(sql.includes('public.staff_schedules'))return this.shifts.filter(row=>row.date>=v[0]);
     if(sql.includes('JOIN public.task_auto_assignments')) return [...tasks].filter(([id])=>logs.get(id)?.date===v[0]).map(([id,task])=>({id,payload:JSON.stringify(task),assignment:structuredClone(logs.get(id))}));
     if(sql.startsWith('SELECT is_present'))return this.people.filter(p=>Number(p.account)===Number(v[0])).map(p=>({is_present:p.is_present!==false}));
-    if(sql.includes('WHERE supervisor=true'))return [{id:99,account:115070,username:'主管'}];
+    if(sql.includes('WHERE supervisor=true'))return [{id:99,account:115070,username:'主管',role:'機電'}];
     if(sql.startsWith('SELECT id, account'))return structuredClone(this.people);
     if(sql.startsWith('SELECT state FROM'))return states.has(v[0]) ? [{state:structuredClone(states.get(v[0]))}] : [];
     if(sql.startsWith('SELECT id, payload'))return [...tasks].map(([id,payload])=>({id,payload:JSON.stringify(payload)}));
@@ -164,7 +176,7 @@ test('DB newcomer triggers preview rebuild for every job; each current round rem
   const transaction=work=>work(db);
   assert.equal(await refreshRosterAssignments(transaction),true);
   assert.equal(await refreshRosterAssignments(transaction),false);
-  db.people.push({id:5,account:5,username:'E'});
+  db.people.push({id:5,account:5,username:'E',role:'機電'});
   assert.equal(await refreshRosterAssignments(transaction),true);
   for(const title of ['water','lift']) {
     const plans=[...db.tasks.values()].filter(t=>t.title===title).map(t=>t.autoAssignment);

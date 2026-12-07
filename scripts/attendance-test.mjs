@@ -7,11 +7,11 @@ import { isPresentForDispatch,applyAttendanceResult,reconcileDispatchedAttendanc
 test('absence task returns on a later dispatch day only after original employee is present',async()=>{
   const assignment={date:'2026-12-01',account:103008,round:4,preview:false};
   let task={...applyAttendanceResult({id:'return',autoAssignment:assignment,mobileDispatchDate:'2026-12-01'},false,{id:1,account:115070,username:'主管'}),timeline:[]};
-  let present=true,exists=true;
+  let present=true,exists=true,role='機電';
   const conn={async query(sql,args=[]){
     if(sql.includes('public.staff_schedule_days'))return [];
     if(sql.includes('JOIN public.task_auto_assignments'))return assignment.date<args[0]&&task.assignmentSource==='automatic_supervisor'?[{id:task.id,payload:JSON.stringify(task),assignment}]:[];
-    if(sql.startsWith('SELECT id, account'))return exists?[{id:20,account:103008,username:'原處理人',is_present:present}]:[];
+    if(sql.startsWith('SELECT id, account'))return exists?[{id:20,account:103008,username:'原處理人',role,is_present:present}]:[];
     if(sql.startsWith('UPDATE public.work_orders')){task=JSON.parse(args[0]);return [];}
     throw Error('Must not change rotation records: '+sql);
   }};
@@ -20,7 +20,9 @@ test('absence task returns on a later dispatch day only after original employee 
   assert.equal(await returnAttendanceTasks(conn,'2026-12-02'),0,'Remain with supervisor while absent');
   present=true;exists=false;
   assert.equal(await returnAttendanceTasks(conn,'2026-12-03'),0,'Deleted employee stays with supervisor');
-  exists=true;
+  exists=true;role='清潔';
+  assert.equal(await returnAttendanceTasks(conn,'2026-12-04'),0,'Transferred departments cannot auto-return to mechanical work');
+  role='機電';
   assert.equal(await returnAttendanceTasks(conn,'2026-12-04'),1);
   assert.equal(task.assignedAccount,103008);
   assert.equal(task.mobileStatus,'todo');
@@ -72,7 +74,7 @@ test('logged dispatch with a stale preview is routed to supervisor without consu
   const conn={async query(sql,args=[]){
     if(sql.includes('JOIN public.task_auto_assignments'))return [...tasks].map(([id,task])=>({id,payload:JSON.stringify(task),assignment}));
     if(sql.startsWith('SELECT is_present'))return [{is_present:false}];
-    if(sql.includes('WHERE supervisor=true'))return [{id:1,account:115070,username:'主管'}];
+    if(sql.includes('WHERE supervisor=true'))return [{id:1,account:115070,username:'主管',role:'機電'}];
     if(sql.startsWith('UPDATE public.work_orders')){tasks.set(args[2],JSON.parse(args[0]));return [];}
     throw Error(sql);
   }};

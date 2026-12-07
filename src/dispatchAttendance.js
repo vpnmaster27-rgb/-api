@@ -1,4 +1,6 @@
 import {isScheduledWorking} from './staffSchedule.js';
+import {normalizeRole} from './roleAccess.js';
+import {isMechanicalWorker} from './mechanicalStaff.js';
 // Planned shifts and actual clock-in are separate conditions.
 // Attendance never removes an account from the automatic rotation roster.
 export async function isPresentForDispatch(conn, account, dateKey) {
@@ -7,8 +9,9 @@ export async function isPresentForDispatch(conn, account, dateKey) {
 }
 
 export async function attendanceSupervisor(conn) {
-  const [person] = await conn.query(`SELECT id, account, username FROM public.users WHERE supervisor=true
-    ORDER BY is_present DESC, CASE WHEN group_label='機電組長' THEN 0 ELSE 1 END, id LIMIT 1`);
+  const people = await conn.query(`SELECT id, account, username, role FROM public.users WHERE supervisor=true
+    ORDER BY is_present DESC, CASE WHEN group_label='機電組長' THEN 0 ELSE 1 END, id`);
+  const person=people.find(user=>['機電','管理員'].includes(normalizeRole(user.role)));
   if (!person) throw new Error('未設定可接收自動轉派任務的主管帳號');
   return person;
 }
@@ -72,8 +75,8 @@ export async function returnAttendanceTasks(conn, dateKey) {
       || task.unassignedReason !== 'automatic_assignee_absent'
       || task.transferredAt || task.assignedBy || task.acceptedAt || task.completedAt
       || task.status !== 'pending' || task.mobileStatus !== 'unassigned') continue;
-    const [person] = await conn.query('SELECT id, account, username, is_present FROM public.users WHERE account=$1', [row.assignment.account]);
-    if (person?.is_present !== true || await isScheduledWorking(conn,person.account,dateKey)===false) continue;
+    const [person] = await conn.query('SELECT id, account, username, role, supervisor, is_present FROM public.users WHERE account=$1', [row.assignment.account]);
+    if (!isMechanicalWorker(person)||person.is_present !== true || await isScheduledWorking(conn,person.account,dateKey)===false) continue;
     const time = Date.now();
     const next = { ...task, technicianId:Number(person.id),technicianName:person.username,
       assignedTo:person.username,assignedToId:Number(person.account),assignedAccount:Number(person.account),
