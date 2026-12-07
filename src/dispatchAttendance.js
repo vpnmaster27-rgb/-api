@@ -1,8 +1,9 @@
-// Temporary attendance source until clock-in integration: persistent DB flag.
+import {isScheduledWorking} from './staffSchedule.js';
+// Planned shifts and actual clock-in are separate conditions.
 // Attendance never removes an account from the automatic rotation roster.
-export async function isPresentForDispatch(conn, account, _dateKey) {
+export async function isPresentForDispatch(conn, account, dateKey) {
   const [person] = await conn.query('SELECT is_present FROM public.users WHERE account=$1', [account]);
-  return person?.is_present === true;
+  return person?.is_present === true && await isScheduledWorking(conn,account,dateKey)!==false;
 }
 
 export async function attendanceSupervisor(conn) {
@@ -72,7 +73,7 @@ export async function returnAttendanceTasks(conn, dateKey) {
       || task.transferredAt || task.assignedBy || task.acceptedAt || task.completedAt
       || task.status !== 'pending' || task.mobileStatus !== 'unassigned') continue;
     const [person] = await conn.query('SELECT id, account, username, is_present FROM public.users WHERE account=$1', [row.assignment.account]);
-    if (person?.is_present !== true) continue;
+    if (person?.is_present !== true || await isScheduledWorking(conn,person.account,dateKey)===false) continue;
     const time = Date.now();
     const next = { ...task, technicianId:Number(person.id),technicianName:person.username,
       assignedTo:person.username,assignedToId:Number(person.account),assignedAccount:Number(person.account),

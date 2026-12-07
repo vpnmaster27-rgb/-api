@@ -9,6 +9,7 @@ test('absence task returns on a later dispatch day only after original employee 
   let task={...applyAttendanceResult({id:'return',autoAssignment:assignment,mobileDispatchDate:'2026-12-01'},false,{id:1,account:115070,username:'主管'}),timeline:[]};
   let present=true,exists=true;
   const conn={async query(sql,args=[]){
+    if(sql.includes('public.staff_schedule_days'))return [];
     if(sql.includes('JOIN public.task_auto_assignments'))return assignment.date<args[0]&&task.assignmentSource==='automatic_supervisor'?[{id:task.id,payload:JSON.stringify(task),assignment}]:[];
     if(sql.startsWith('SELECT id, account'))return exists?[{id:20,account:103008,username:'原處理人',is_present:present}]:[];
     if(sql.startsWith('UPDATE public.work_orders')){task=JSON.parse(args[0]);return [];}
@@ -89,7 +90,7 @@ test('logged dispatch with a stale preview is routed to supervisor without consu
 });
 
 test('attendance comes from DB, while original automatic assignment remains intact',async()=>{
-  const conn={query:async(_sql,[account])=>account===1?[{is_present:false}]:[{is_present:true}]};
+  const conn={query:async(sql,[account])=>sql.includes('public.staff_schedule_days')?[]:account===1?[{is_present:false}]:[{is_present:true}]};
   assert.equal(await isPresentForDispatch(conn,1,'2026-11-30'),false);
   assert.equal(await isPresentForDispatch(conn,2,'2026-11-30'),true);
   const task={id:'test',technicianId:1,assignedTo:'A',autoAssignment:{account:1,round:3}};
@@ -106,7 +107,7 @@ test('stale employee upload cannot overwrite supervisor unassigned state',async(
   const source=fs.readFileSync(new URL('../src/routes/tasks.js',import.meta.url),'utf8')
     .replace(/^import .*;\r?\n/gm,'').replaceAll('export ','')+'\nglobalThis.saveTask=upsertTask;';
   const context=vm.createContext({Router:()=>({get(){},post(){},put(){}}),taskDeadlineAt:()=>1,
-    persistTaskAssets:async(_conn,task)=>task,Date,Map,Number,String,JSON});
+    requireSession:()=>{},persistTaskAssets:async(_conn,task)=>task,Date,Map,Number,String,JSON});
   vm.runInContext(source,context);
   const previous={id:'test',autoAssignment:{account:103008,preview:false},assignedAccount:115070,
     technicianId:1,assignedTo:'主管',assignmentSource:'automatic_supervisor',assignedSupervisor:true,

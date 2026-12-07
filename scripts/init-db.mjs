@@ -16,6 +16,8 @@ try {
   await withDb((conn) => conn.query(attendanceSchema));
   const assetSchema = await fs.readFile(new URL('../sql/asset-master.sql', import.meta.url), 'utf8');
   await withDb((conn) => conn.query(assetSchema));
+  const scheduleSchema = await fs.readFile(new URL('../sql/staff-schedules.sql', import.meta.url), 'utf8');
+  await withDb((conn) => conn.query(scheduleSchema));
   console.log('Supabase PostgreSQL 資料表結構已就緒。');
 } finally {
   await shutdown();

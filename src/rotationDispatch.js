@@ -2,10 +2,12 @@ import { rotationKey, remainingMembers, chooseRotation } from './taskRotation.js
 import { taskStartDateKey } from './taskDates.js';
 import { createHash } from 'node:crypto';
 import { isPresentForDispatch, applyAttendanceResult, attendanceSupervisor } from './dispatchAttendance.js';
+import { loadStaffSchedules } from './staffSchedule.js';
 
-export async function rotateScheduledTasks(conn, dateKey, dispatchToday = false, attendanceCheck = isPresentForDispatch) {
+export async function rotateScheduledTasks(conn, dateKey, dispatchToday = false, attendanceCheck = isPresentForDispatch, options = {}) {
   const people = await conn.query('SELECT id, account, username FROM public.users WHERE supervisor = false ORDER BY id');
   if (!people.length) return 0;
+  const schedule=await loadStaffSchedules(conn,dateKey);
   const rows = await conn.query('SELECT id, payload FROM public.work_orders FOR UPDATE');
   const tasks = rows.flatMap(row => { try { return [JSON.parse(row.payload)]; } catch { return []; } });
   const states = new Map((await conn.query('SELECT task_key, state FROM public.task_rotation_states')).map(r => [r.task_key, r.state]));
@@ -65,22 +67,33 @@ export async function rotateScheduledTasks(conn, dateKey, dispatchToday = false,
   };
   for (const task of ordered) {
     const date = taskStartDateKey(task), key = rotationKey(task);
-    if (!key || !date || date < dateKey || logs.has(task.id) || task.status === 'done') continue;
+    if (!key || !date || date < dateKey || logs.has(task.id) || task.status === 'done' || task.mobileStatus === 'done'
+      || task.acceptedAt || task.transferredAt || task.assignedBy || (options.throughDate&&date>options.throughDate)
+      || ['waiting_upload','uploaded','parts'].includes(task.mobileStatus) || task.status==='parts'
+      || (options.coveredOnly&&!schedule.days.has(date))) continue;
     const actual = dispatchToday && date === dateKey;
     if (!actual && !persisted) await persistStates();
     const state = states.get(key) || {};
     let nonce = 0;
     const random = () => createHash('sha256').update(`${task.id}:${state.round || 1}:${nonce++}`).digest().readUInt32BE(0) / 4294967296;
-    const person = chooseRotation(state, people, dailyFor(date), hours, random);
+    const scheduledAccounts=schedule.days.has(date)?new Set(people.filter(p=>schedule.entries.get(`${date}:${p.account}`)?.is_working===true).map(p=>String(p.account))):null;
+    const person = chooseRotation(state, people, dailyFor(date), hours, random,scheduledAccounts);
     if (!person) continue;
     states.set(key,state);
     occupy(date,person.account,task.hours);
-    const assignment = { account: Number(person.account), username: person.username, round: state.round, date, members: [...state.members], preview: !actual };
+    const shift=schedule.entries.get(`${date}:${person.account}`);
+    const assignment = { account: Number(person.account), username: person.username, round: state.round, date, members: [...state.members], preview: !actual,
+      ...(scheduledAccounts?{scheduleDigest:schedule.days.get(date),scheduledWorking:shift?.is_working===true,shiftCode:shift?.shift_code??null}: {}) };
     let next = { ...task, autoAssignment: assignment };
     if (!task.transferredAt && !task.assignedBy) Object.assign(next, {
       technicianId: Number(person.id), technicianName: person.username, assignedTo: person.username,
       assignedToId: Number(person.account), assignedAccount: Number(person.account),
     });
+    if(task.assignmentSource==='automatic_supervisor')Object.assign(next,{assignmentSource:'automatic_schedule',assignedSupervisor:false,
+      unassignedReason:null,status:'pending',mobileStatus:'todo'});
+    if(!actual&&scheduledAccounts){
+      if(!assignment.scheduledWorking)next=applyAttendanceResult(next,false,await attendanceSupervisor(conn));
+    }
     if (actual) {
       const present = await attendanceCheck(conn, person.account, dateKey);
       const supervisor = !present && !task.transferredAt && !task.assignedBy ? await attendanceSupervisor(conn) : null;

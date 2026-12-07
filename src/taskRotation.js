@@ -10,9 +10,15 @@ export function remainingMembers(state, accounts) {
   return remaining;
 }
 
-export function chooseRotation(state, people, daily, hours, random = Math.random) {
+export function chooseRotation(state, people, daily, hours, random = Math.random, scheduledAccounts = null) {
   const remaining = new Set(remainingMembers(state, people.map(p => p.account)));
   let candidates = people.filter(p => remaining.has(String(p.account)));
+  if(scheduledAccounts){
+    const working=candidates.filter(p=>scheduledAccounts.has(String(p.account)));
+    // Preserve strict rounds. If nobody remaining works today, the original
+    // recipient still uses a turn and attendance routes the task to a supervisor.
+    if(working.length)candidates=working;
+  }
   const unusedToday = candidates.filter(p => !daily.has(String(p.account)));
   if (unusedToday.length) candidates = unusedToday;
   candidates = candidates.map(person => ({ person, tie: random() })).sort((a, b) =>

@@ -30,9 +30,46 @@ test('daily uniqueness is preferred, strict per-task round takes precedence', ()
   assert.equal(choose({round:1,members:['1','2'],used:['2']},people,new Map([['1',1]])).username,'A');
 });
 
+test('monthly shift plans route remaining off-duty member to supervisor and do not consume preview rounds',async()=>{
+  const db=fakeDatabase();
+  db.scheduleDays.set('2030-01-01','file1');db.scheduleDays.set('2030-01-02','file1');
+  db.shifts=[{date:'2030-01-01',account:1,is_working:true,shift_code:'D1'},
+    {date:'2030-01-01',account:4,is_working:false,shift_code:'例假日'},
+    {date:'2030-01-02',account:1,is_working:true,shift_code:'D1'}];
+  const template={title:'water',propertyId:'p7',automationRuleId:'maintenance-45-items',hours:1,status:'pending'};
+  const key=rotationKey(template);
+  db.states.set(key,{round:1,members:['1','2','3','4'],used:['1','2','3']});
+  db.tasks.set('off-original',{...template,id:'off-original',startAt:'2030-01-01'});
+  db.tasks.set('future',{...template,id:'future',startAt:'2030-01-02'});
+  await rotateScheduledTasks(db,'2030-01-01',true);
+  const actual=db.tasks.get('off-original'),preview=db.tasks.get('future');
+  assert.equal(actual.autoAssignment.account,4);assert.equal(actual.autoAssignment.scheduledWorking,false);
+  assert.equal(actual.assignedAccount,115070);assert.equal(actual.mobileStatus,'unassigned');
+  assert.equal(db.logs.size,1);assert.equal(preview.autoAssignment.account,1);
+  assert.equal(preview.autoAssignment.round,2);assert.equal(preview.autoAssignment.preview,true);
+  assert.equal(db.states.get(key).round,1);assert.deepEqual(db.states.get(key).used,['1','2','3','4']);
+});
+
+test('schedule import preview scope leaves uncovered dates and manual/active tasks unchanged',async()=>{
+  const db=fakeDatabase();db.scheduleDays.set('2030-01-01','file');
+  db.shifts=[{date:'2030-01-01',account:2,is_working:true,shift_code:'D1'}];
+  const template={title:'water',propertyId:'p7',automationRuleId:'maintenance-45-items',status:'pending',hours:1};
+  db.tasks.set('scheduled',{...template,id:'scheduled',startAt:'2030-01-01'});
+  db.tasks.set('manual',{...template,id:'manual',startAt:'2030-01-01',assignedBy:'manager',assignedTo:'A'});
+  db.tasks.set('active',{...template,id:'active',startAt:'2030-01-01',mobileStatus:'waiting_upload',assignedTo:'A'});
+  db.tasks.set('uncovered',{...template,id:'uncovered',startAt:'2030-01-31',assignedTo:'D'});
+  const before=structuredClone(db.tasks);
+  await rotateScheduledTasks(db,'2030-01-01',false,undefined,{throughDate:'2030-01-31',coveredOnly:true});
+  assert.equal(db.tasks.get('scheduled').assignedAccount,2);
+  for(const id of ['manual','active','uncovered'])assert.deepEqual(db.tasks.get(id),before.get(id));
+});
+
 function fakeDatabase() {
   const tasks=new Map(), states=new Map(), logs=new Map();
-  return {tasks,states,logs,people:structuredClone(people),async query(sql,v=[]) {
+  return {tasks,states,logs,people:structuredClone(people),scheduleDays:new Map(),shifts:[],async query(sql,v=[]) {
+    if(sql.includes('LEFT JOIN public.staff_schedules'))return this.scheduleDays.has(v[0])?[{is_working:this.shifts.find(row=>row.date===v[0]&&String(row.account)===String(v[1]))?.is_working??null}]:[];
+    if(sql.includes('public.staff_schedule_days'))return [...this.scheduleDays].filter(([date])=>date>=v[0]).map(([date,source_digest])=>({date,source_digest}));
+    if(sql.includes('public.staff_schedules'))return this.shifts.filter(row=>row.date>=v[0]);
     if(sql.includes('JOIN public.task_auto_assignments')) return [...tasks].filter(([id])=>logs.get(id)?.date===v[0]).map(([id,task])=>({id,payload:JSON.stringify(task),assignment:structuredClone(logs.get(id))}));
     if(sql.startsWith('SELECT is_present'))return this.people.filter(p=>Number(p.account)===Number(v[0])).map(p=>({is_present:p.is_present!==false}));
     if(sql.includes('WHERE supervisor=true'))return [{id:99,account:115070,username:'主管'}];
