@@ -142,5 +142,19 @@
     });
   });
   reset.addEventListener('click', () => void start());
+  setInterval(async () => {
+    if (!state || busy || document.visibilityState !== 'visible') return;
+    const currentId = id;
+    const currentState = state;
+    try {
+      const latest = await fetchState('/' + currentId);
+      if (busy || id !== currentId || state !== currentState) return;
+      if (latest.sensors.every((sensor, index) => sensor.revision === state.sensors[index].revision)) return;
+      state = latest;
+      render();
+    } catch (error) {
+      if (!busy && id === currentId && error.status === 404) message.textContent = '模擬已結束，請開啟新的模擬。';
+    }
+  }, 10000);
   void start(true);
 })();
