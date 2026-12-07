@@ -782,14 +782,21 @@
       .sort((a, b) => a.dueAt - b.dueAt)
       .slice(0, 6);
 
+    const todayKey = automationDateKey(Date.now());
+    const todayOrders = wos.filter((order) => {
+      const dispatchedAt = workOrderStartAt(order);
+      return dispatchedAt && Number.isFinite(new Date(dispatchedAt).getTime())
+        && automationDateKey(dispatchedAt) === todayKey;
+    });
     const techLoad = roster.users
       .map((user) => ({
         name: user.username,
         account: user.account == null ? Infinity : Number(user.account),
         supervisor: user.supervisor === true,
         title: user.group || "長官",
-        n: wos.filter((w) => w.status !== "done" && assignedToUser(w, user)).length,
+        n: todayOrders.filter((w) => assignedToUser(w, user)).length,
       }))
+      .filter((user) => user.n > 0)
       .sort((a, b) => Number(b.supervisor) - Number(a.supervisor)
         || a.account - b.account
         || a.name.localeCompare(b.name, "zh-Hant", { numeric: true }));
@@ -866,13 +873,13 @@
               </div>
             </div>
             <div class="card">
-              <div class="card-head"><h3>技師工作量</h3></div>
+              <div class="card-head"><h3>今日工單量</h3></div>
               <div class="card-body tech-load-chart">
                 ${techLoad.map((x) => `<div class="chart-row">
                   <div class="chart-label">${escapeHtml(x.name)}${x.supervisor ? `<span class="chart-role">${escapeHtml(x.title)}</span>` : ""}</div>
                   <div class="chart-bar"><span style="width:${Math.min(100, x.n * 20)}%"></span></div>
-                  <div class="chart-val">${x.n}</div>
-                </div>`).join("")}
+                  <div class="chart-val">${x.n} 張</div>
+                </div>`).join("") || '<div class="detail-empty">今天尚無已指派的工單</div>'}
               </div>
             </div>
           </div>
