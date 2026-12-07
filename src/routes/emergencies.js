@@ -5,6 +5,7 @@ import { requireSession } from '../authSessions.js';
 import { syncCompletedTaskLogs } from '../taskLogSync.js';
 import { ownsRepair,repairStatus,repairError,changeRepairStatus,pauseRepairClock } from '../repairTasks.js';
 import { WEB_OPERATOR,stampTask } from '../taskMutation.js';
+import { isTestOperator,sensorAction } from '../sensorDispatch.js';
 
 export const emergenciesRouter=Router();
 emergenciesRouter.use('/emergencies',requireSession);
@@ -24,9 +25,11 @@ const uuid=id=>{
 };
 const listEmergencies=run(async(req,res)=>{
   const rows=await withDb(c=>c.query(`SELECT payload,revision FROM public.emergency_tasks
-    WHERE $1::boolean OR payload->>'assignedToId'=$2
-      OR ((payload->>'assignedToId') IS NULL AND status IN ('OPEN','UNASSIGNED'))
-    ORDER BY updated_at DESC,id`,[req.authUser.supervisor===true,String(req.authUser.account)]));
+    WHERE CASE WHEN payload->>'sensorTest'='true'
+      THEN $3::boolean AND payload->>'sensorVisible'='true'
+      ELSE ($1::boolean OR payload->>'assignedToId'=$2
+        OR ((payload->>'assignedToId') IS NULL AND status IN ('OPEN','UNASSIGNED'))) END
+    ORDER BY updated_at DESC,id`,[req.authUser.supervisor===true,String(req.authUser.account),isTestOperator(req.authUser)]));
   res.set('Cache-Control','no-store').json({tasks:rows.map(taskFrom).filter(task=>keepTask(task))});
 });
 emergenciesRouter.get('/emergencies',listEmergencies);
@@ -38,6 +41,12 @@ async function mutate(req,transfer,claim=false){
     const [row]=await conn.query('SELECT payload,revision FROM public.emergency_tasks WHERE id=$1 FOR UPDATE',[id]);
     if(!row)repairError(404,'找不到此緊急異常案件');
     const previous=taskFrom(row),user=req.authUser;
+    if(previous.sensorTest===true){
+      if(transfer||(!claim&&req.body?.status!=='waiting_upload'))repairError(400,'請使用感測器測試 API 分派、填寫及覆核。');
+      await sensorAction(conn,previous.sensorId,'claim',req.body??{},user,previous.id);
+      const [current]=await conn.query('SELECT payload,revision FROM public.emergency_tasks WHERE id=$1',[id]);
+      return taskFrom(current);
+    }
     if(claim){
       if(previous.assignedToId!=null||!['todo','unassigned'].includes(repairStatus(previous)))repairError(409,'案件已被接取或指派，請重新整理');
     }else if(!(req.webAdministrator||ownsRepair(previous,user)||(transfer&&user.supervisor)))repairError(403,'此案件不屬於目前帳號，或沒有分派權限');

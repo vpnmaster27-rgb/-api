@@ -1,0 +1,25 @@
+import { Router } from 'express';
+import { requireSession } from '../authSessions.js';
+import { withDispatchTransaction } from '../db.js';
+import { isTestOperator, sensorAction, sensorOverview, testEquipment } from '../sensorDispatch.js';
+
+export const sensorsRouter = Router();
+sensorsRouter.use('/sensors', requireSession, (req, res, next) => {
+  res.set('Cache-Control', 'no-store');
+  if (!isTestOperator(req.authUser)) return res.status(403).json({ message: '這組測試 API 僅開放指定主管測試帳號。' });
+  next();
+});
+sensorsRouter.get('/sensors/:equipment', async (req, res) => {
+  if (req.params.equipment !== testEquipment) return res.status(404).json({ message: '找不到測試設備。' });
+  res.json(await withDispatchTransaction(sensorOverview));
+});
+sensorsRouter.post('/sensors/:equipment/:sensor/:action', async (req, res, next) => {
+  if (req.params.equipment !== testEquipment) return res.status(404).json({ message: '找不到測試設備。' });
+  try {
+    const result = await withDispatchTransaction(conn => sensorAction(conn, req.params.sensor, req.params.action, req.body ?? {}, req.authUser));
+    res.json(result);
+  } catch (error) {
+    if (!error.status) return next(error);
+    res.status(error.status).json({ message: error.message });
+  }
+});

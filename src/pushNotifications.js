@@ -31,6 +31,7 @@ export async function runPushCycle() {
     }
     const emergencies=await conn.query('SELECT payload FROM public.emergency_tasks');
     for(const row of emergencies){
+      if(row.payload.sensorTest===true)continue;
       const task=row.payload,available=task.assignedToId==null&&['todo','unassigned'].includes(task.mobileStatus),sig=signature(task)+'|'+(available?'shared':'assigned');
       if(state.get(task.id)===sig)continue;
       await conn.query('INSERT INTO public.app_notification_state(task_id,signature) VALUES($1,$2) ON CONFLICT(task_id) DO UPDATE SET signature=EXCLUDED.signature',[task.id,sig]);

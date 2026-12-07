@@ -8,6 +8,7 @@ import { systemRouter } from './routes/system.js';
 import { tasksRouter } from './routes/tasks.js';
 import { repairsRouter } from './routes/repairs.js';
 import { emergenciesRouter } from './routes/emergencies.js';
+import { sensorsRouter } from './routes/sensors.js';
 import { workTimingRouter } from './routes/workTiming.js';
 import { createSensorDemoRouter } from './routes/sensorDemo.js';
 import { healthCheck } from './db.js';
@@ -56,6 +57,7 @@ export function createApp() {
   app.use('/api', tasksRouter);
   app.use('/api', repairsRouter);
   app.use('/api', emergenciesRouter);
+  app.use('/api', sensorsRouter);
   app.use('/api', workTimingRouter);
   app.use('/api/sensor-demo', createSensorDemoRouter());
 

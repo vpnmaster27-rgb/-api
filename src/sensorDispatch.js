@@ -1,0 +1,163 @@
+import { repairError, changeRepairStatus } from './repairTasks.js';
+import { queueUserNotification } from './pushNotifications.js';
+
+export const testEquipment = 'DEMO-01';
+export const testAccount = 115070;
+const sensors = { VOLTAGE: '電壓感測器', CURRENT: '電流感測器' };
+const levels = { YELLOW: '黃燈', FLASHING_RED: '閃紅燈', RED: '紅燈' };
+const prefix = 'SENSOR-LIVE-TEST';
+const key = (sensor, level) => `${prefix}-${sensor}-${level}`;
+const initial = () => ({ cycle: 0, phase: 'idle', level: null, draft: '', history: [] });
+const sensorKeys = sensor => Object.keys(levels).map(level => key(sensor, level));
+const check = (passes, message, status = 409) => { if (!passes) repairError(status, message); };
+export function isTestOperator(user) {
+  return Number(user?.account) === testAccount && user?.supervisor === true;
+}
+
+export async function seedSensorDispatch(conn) {
+  for (const [sensor, name] of Object.entries(sensors)) {
+    for (const [level, label] of Object.entries(levels)) {
+      const event = key(sensor, level);
+      const [row] = await conn.query(`INSERT INTO public.emergency_tasks
+        (external_event_id, category, occurred_at, location, severity, description)
+      VALUES ($1,$2,NOW(),$3,$4,$5) ON CONFLICT(external_event_id) DO NOTHING RETURNING id,payload`,
+      [event, '【測試】烽火台', '模擬配電盤－'+name, level === 'FLASHING_RED' ? 'RED' : level, '烽火台測試設備的異常派工。']);
+      if (!row) continue;
+      const payload = {
+        // Installed App versions distinguish only yellow and red in this optional badge.
+        // The title/item and canonical sensorLevel carry the exact flashing-red level.
+        ...row.payload, severity: level === 'FLASHING_RED' ? null : level,
+        title: `【測試】烽火台${label}｜${name}`, item: label,
+        sensorTest: true, equipmentId: testEquipment, sensorId: sensor, sensorLevel: level,
+        sensorVisible: false, sensorCase: initial(), status: 'unassigned', mobileStatus: 'unassigned',
+        timeline: [],
+      };
+      await conn.query("UPDATE public.emergency_tasks SET status='UNASSIGNED',payload=$2::jsonb WHERE id=$1", [row.id, JSON.stringify(payload)]);
+    }
+  }
+}
+
+async function loadGroup(conn, sensor) {
+  check(Object.hasOwn(sensors, sensor), '找不到測試感測器。', 404);
+  const rows = await conn.query('SELECT id,payload,revision FROM public.emergency_tasks WHERE external_event_id=ANY($1::text[]) ORDER BY id FOR UPDATE', [sensorKeys(sensor)]);
+  check(rows.length === 3 && rows.every(row => row.payload.sensorTest === true), '測試工單尚未初始化。', 503);
+  return rows;
+}
+
+function view(rows) {
+  const first = rows[0];
+  const { sensorId, sensorCase } = first.payload;
+  return {
+    equipmentId: testEquipment, sensorId, revision: first.revision, ...sensorCase,
+    orders: rows.map(row => ({ id: row.payload.id, level: row.payload.sensorLevel,
+      visible: row.payload.sensorVisible, status: row.payload.mobileStatus, account: row.payload.assignedToId })),
+  };
+}
+
+async function save(conn, rows, state, now) {
+  const { phase, level, worker, draft } = state;
+  const status = { idle: 'unassigned', awaiting_assignment: 'unassigned', assigned: 'todo',
+    in_progress: 'waiting_upload', review: 'waiting_upload', done: 'done' }[phase];
+  const databaseStatus = { unassigned: 'UNASSIGNED', todo: 'ASSIGNED', waiting_upload: 'IN_PROGRESS', done: 'DONE' }[status];
+  for (const row of rows) {
+    const visible = row.payload.sensorLevel === level;
+    const notes = phase === 'review' ? '待主管覆核（測試）' : state.reviewNote ?? '';
+    const payload = {
+      ...row.payload, status, mobileStatus: status, sensorVisible: visible, sensorCase: state,
+      assignedTo: worker?.username ?? null, assignedToId: worker?.account ?? null,
+      assignedBy: state.assignedBy ?? null, acceptedAt: state.acceptedAt ?? null,
+      completedAt: state.completedAt ?? null, date: new Date(state.startedAt ?? now).toLocaleDateString('en-CA', {timeZone:'Asia/Taipei'}).replaceAll('-', '/'),
+      notes: [notes, draft].filter(Boolean).join('\n'), lastModifiedAt: now,
+    };
+    await conn.query('UPDATE public.emergency_tasks SET status=$2,payload=$3::jsonb,revision=revision+1,updated_at=$4 WHERE id=$1',
+      [row.id, databaseStatus, JSON.stringify(payload), now]);
+    row.payload = payload;
+    row.revision++;
+  }
+  return view(rows);
+}
+
+export async function sensorAction(conn, sensor, action, body, operator, presentedOrder = null) {
+  check(isTestOperator(operator), '此測試流程僅開放指定主管測試帳號。', 403);
+  const rows = await loadGroup(conn, sensor);
+  const { revision, orders, ...state } = view(rows);
+  const now = Date.now();
+  const record = (type, detail = {}) => state.history.push({ type, at: now, cycle: state.cycle, ...detail });
+
+  if (action === 'signal') {
+    check(Object.hasOwn(levels, body.level), 'level 必須是 YELLOW、FLASHING_RED 或 RED。', 400);
+    check(typeof body.eventId === 'string' && /^[\w-]{1,80}$/.test(body.eventId), '請提供有效的 eventId。', 400);
+    const prior = state.history.find(event => event.eventId === body.eventId);
+    if (prior) {
+      check(prior.to === body.level, 'eventId 已用於不同燈號。');
+      return view(rows);
+    }
+    if (!state.level) {
+      Object.assign(state, initial(), {
+        history: state.history, cycle: state.cycle + 1, startedAt: now, worker: null,
+        assignedBy: null, acceptedAt: null, completedAt: null, reviewNote: '',
+        phase: 'awaiting_assignment',
+      });
+    } else if (state.level !== body.level && state.phase === 'review') {
+      state.phase = 'in_progress';
+      state.reviewNote = '燈號已變更，請重新送審。';
+    }
+    record('signal', { eventId: body.eventId, from: state.level, to: body.level });
+    state.level = body.level;
+  } else {
+    check(body.revision === revision, '工單版本已更新，請重新取得 revision。');
+    if (presentedOrder) check(orders.some(order => order.id === presentedOrder && order.visible), '這張工單已隱藏，請重新整理。');
+    if (action === 'assign') {
+      check(state.phase === 'awaiting_assignment', '目前沒有待分派的工單。');
+      check(Number(body.account) === testAccount, '此測試僅能分派給 115070。', 400);
+      check(operator.is_present === true, '測試帳號目前未出勤。');
+      state.worker = { account: testAccount, username: operator.username };
+      state.assignedBy = operator.username;
+      state.phase = 'assigned';
+      record('assign', { account: testAccount, by: operator.username });
+    } else {
+      check(state.worker?.account === Number(operator.account), '這組工單尚未分派給目前帳號。', 403);
+      if (action === 'claim') {
+        check(state.phase === 'assigned', '工單已接取或尚未分派。');
+        state.phase = 'in_progress';
+        state.acceptedAt = changeRepairStatus({ status: 'todo' }, 'waiting_upload', now).acceptedAt;
+        record('claim', { account: testAccount });
+      } else if (action === 'draft' || action === 'submit') {
+        check(state.phase === 'in_progress', '僅處理中的工單可以填寫。');
+        check(typeof body.text === 'string' && body.text.length <= 2000 && (action === 'draft' || body.text.trim()), '請提供有效的處理紀錄，最多 2000 字。', 400);
+        state.draft = body.text;
+        if (action === 'submit') {
+          state.phase = 'review';
+          state.reviewNote = '';
+          record('submit', { level: state.level, text: state.draft });
+        }
+      } else if (action === 'reject' || action === 'approve') {
+        check(state.phase === 'review', '目前沒有可覆核的工單。');
+        if (action === 'reject') {
+          check(typeof body.note === 'string' && !!body.note.trim() && body.note.length <= 500, '請提供退回原因，最多 500 字。', 400);
+          state.phase = 'in_progress';
+          state.reviewNote = body.note;
+          record('reject', { note: body.note });
+        } else {
+          state.phase = 'done';
+          state.completedAt = now;
+          record('clear', { level: state.level, sensorId: sensor, by: operator.username, simulated: true });
+          state.level = null;
+        }
+      } else repairError(400, '請使用測試 API 填寫及送審，現有 App 僅提供接取測試。');
+    }
+  }
+  const result = await save(conn, rows, state, now);
+  if (action === 'assign') {
+    const active = rows.find(row => row.payload.sensorVisible);
+    await queueUserNotification(conn, operator.id, '烽火台測試派工', active.payload.title, active.payload.id);
+  }
+  return result;
+}
+
+export async function sensorOverview(conn) {
+  const results = [];
+  for (const sensor of Object.keys(sensors)) results.push(view(await loadGroup(conn, sensor)));
+  return { equipmentId: testEquipment, sensors: results, activeLights: results.filter(item => item.level)
+    .map(({ sensorId, level }) => ({ sensorId, level })) };
+}
