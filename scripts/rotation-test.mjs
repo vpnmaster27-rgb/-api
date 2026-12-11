@@ -1,11 +1,29 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { chooseRotation, rotationKey } from '../src/taskRotation.js';
-import { rotateScheduledTasks } from '../src/rotationDispatch.js';
+import { rotateScheduledTasks as rotateAtTime } from '../src/rotationDispatch.js';
+const rotateScheduledTasks=(conn,date,actual,check,options={})=>rotateAtTime(conn,date,actual,check,{now:Date.parse(`${date}T08:35:00+08:00`),...options});
 import { refreshRosterAssignments } from '../src/rosterRotationWatch.js';
 
 const people = ['A','B','C','D'].map((username,i) => ({ id:i+1,account:i+1,username,role:'機電' }));
 const choose = (state, staff=people, daily=new Map()) => chooseRotation(state,staff,daily,new Map(),()=>0);
+
+test('later-slot previews never consume turns; overdue pending dispatch checks the actual day shift and is idempotent',async()=>{
+  const db=fakeDatabase(),date='2030-01-01';
+  const template={title:'water',propertyId:'p7',automationRuleId:'maintenance-45-items',hours:1,status:'pending'};
+  db.tasks.set('later',{...template,id:'later',startAt:date,dispatchTime:'11:44'});
+  await rotateScheduledTasks(db,date,true);
+  assert.equal(db.logs.size,0);assert.equal(db.tasks.get('later').autoAssignment.preview,true);
+  await rotateScheduledTasks(db,date,true,undefined,{now:Date.parse(`${date}T13:00:00+08:00`)});
+  assert.equal(db.logs.size,1);assert.equal(db.tasks.get('later').autoAssignment.preview,false);
+  db.tasks.set('overnight',{...template,id:'overnight',startAt:date,dispatchTime:'18:01'});
+  db.scheduleDays.set('2030-01-02','shift');db.shifts=[{date:'2030-01-02',account:2,is_working:true,shift_code:'D1'}];
+  await rotateScheduledTasks(db,'2030-01-02',true);
+  assert.equal(db.tasks.get('overnight').assignedAccount,2);
+  assert.equal(db.logs.get('overnight').date,'2030-01-02');
+  await rotateScheduledTasks(db,'2030-01-02',true);
+  assert.equal(db.logs.size,2);
+});
 
 test('same task must exhaust A B C D before repeating; each task has independent rounds', () => {
   const state = {};

@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto';
 import { rotateScheduledTasks } from './rotationDispatch.js';
 import { taipeiDateKey } from './taskDates.js';
-import { reconcileDispatchedAttendance } from './dispatchAttendance.js';
 import { loadMechanicalPeople } from './mechanicalStaff.js';
 
 // This key cannot collide with job keys, which are JSON arrays.
@@ -10,7 +9,6 @@ const ROSTER_KEY = '__eligible_roster_signature__';
 export async function refreshRosterAssignments(transaction) {
   const execute = transaction || (await import('./db.js')).withDispatchTransaction;
   return execute(async conn => {
-    await reconcileDispatchedAttendance(conn, taipeiDateKey());
     const people = await loadMechanicalPeople(conn);
     const signature = createHash('sha256').update(JSON.stringify(people)).digest('hex');
     const [previous] = await conn.query('SELECT state FROM public.task_rotation_states WHERE task_key=$1', [ROSTER_KEY]);

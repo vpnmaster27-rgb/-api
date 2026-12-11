@@ -36,7 +36,7 @@ export async function replanSchedule(conn,coveredDates,today){
   }
   for(const [key,state] of states)await conn.query(`INSERT INTO public.task_rotation_states(task_key,state) VALUES($1,$2::jsonb)
     ON CONFLICT(task_key) DO UPDATE SET state=EXCLUDED.state`,[key,JSON.stringify(state)]);
-  const redispatched=await rotateScheduledTasks(conn,today,true,undefined,{throughDate:[...dates].sort().at(-1),coveredOnly:true});
+  const redispatched=await rotateScheduledTasks(conn,today,false,undefined,{throughDate:[...dates].sort().at(-1),coveredOnly:true});
   const before=new Map(rows.map(row=>[row.id,row.payload]));
   for(const row of await conn.query('SELECT id,payload FROM public.work_orders')){
     if(row.payload!==before.get(row.id)&&!targetIds.has(row.id))throw new Error(`重排超出允許範圍 ${row.id}，整批回滾`);

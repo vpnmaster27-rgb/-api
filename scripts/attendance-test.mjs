@@ -57,7 +57,7 @@ test('daily dispatch runs old absence-task returns before new automatic assignme
   const context=vm.createContext({withDispatchTransaction:fn=>fn({query:async()=>[]}),
     returnAttendanceTasks:async(_conn,date)=>steps.push(['return',date]),
     rotateScheduledTasks:async(_conn,date,actual)=>steps.push(['dispatch',date,actual]),
-    reconcileDispatchedAttendance:async(_conn,date)=>steps.push(['reconcile',date]),Date,JSON,String});
+    reconcileDispatchedAttendance:async(_conn,date)=>steps.push(['reconcile',date]),taipeiDateKey:()=> '2026-12-02',taipeiTimeIsPastDispatch:()=>true,Date,JSON,String});
   vm.runInContext(source,context);
   await context.dispatch('2026-12-02');
   assert.deepEqual(steps,[['return','2026-12-02'],['dispatch','2026-12-02',true],['reconcile','2026-12-02']]);
@@ -109,7 +109,7 @@ test('stale employee upload cannot overwrite supervisor unassigned state',async(
   const source=fs.readFileSync(new URL('../src/routes/tasks.js',import.meta.url),'utf8')
     .replace(/^import .*;\r?\n/gm,'').replaceAll('export ','')+'\nglobalThis.saveTask=upsertTask;';
   const context=vm.createContext({Router:()=>({get(){},post(){},put(){}}),taskDeadlineAt:()=>1,
-    requireSession:()=>{},persistTaskAssets:async(_conn,task)=>task,Date,Map,Number,String,JSON});
+    requireSession:()=>{},DEFAULT_DISPATCH_TIME:'08:00',persistTaskAssets:async(_conn,task)=>task,Date,Map,Number,String,JSON});
   vm.runInContext(source,context);
   const previous={id:'test',autoAssignment:{account:103008,preview:false},assignedAccount:115070,
     technicianId:1,assignedTo:'主管',assignmentSource:'automatic_supervisor',assignedSupervisor:true,

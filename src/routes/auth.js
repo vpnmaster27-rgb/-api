@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { withDb, withDispatchTransaction } from '../db.js';
 import { issueSession, requireSession, publicUser } from '../authSessions.js';
+import {createAccountHandler} from './users.js';
 
 export const authRouter = Router();
 
@@ -32,52 +33,10 @@ function isDuplicateKeyError(err) {
 
 /**
  * POST /api/register
- * body: { account, username, password }
+ * body: { account, username, group, role }
  */
-authRouter.post('/register', async (req, res, next) => {
-  try {
-    const { account, username, password } = req.body ?? {};
-    const problem = validateCredentials(account, password);
-    if (problem) {
-      return res.status(400).json({ error: 'invalid_request', message: problem });
-    }
-
-    const accountNumber = Number(String(account).trim());
-    const displayName = typeof username === 'string' ? username.trim() : '';
-    if (!displayName) {
-      return res.status(400).json({ error: 'invalid_request', message: '請提供 username 顯示名稱' });
-    }
-    if ([...password].length < 4 || [...password].length > 10) return res.status(400).json({ message: '密碼長度需為 4～10 碼' });
-
-    const outcome = await withDb(async (conn) => {
-      const rows = await conn.query(
-        `INSERT INTO public.users (account, username, password, group_label)
-         VALUES ($1, $2, $3, NULL)
-         ON CONFLICT DO NOTHING
-         RETURNING id`,
-        [accountNumber, displayName, password],
-      );
-      if (!rows.length) return { conflict: true };
-      return { id: Number(rows[0].id) };
-    });
-
-    if (outcome.conflict) {
-      return res.status(409).json({ error: 'account_or_username_taken', message: '此員工編號或顯示名稱已被使用' });
-    }
-
-    return res.status(201).json({
-      id: outcome.id,
-      account: accountNumber,
-      username: displayName,
-      message: '註冊成功',
-    });
-  } catch (err) {
-    if (isDuplicateKeyError(err)) {
-      return res.status(409).json({ error: 'account_or_username_taken', message: '此員工編號或顯示名稱已被使用' });
-    }
-    return next(err);
-  }
-});
+// Legacy endpoint uses the same authenticated permission checks as POST /users.
+authRouter.post('/register', requireSession, createAccountHandler);
 
 /**
  * POST /api/login

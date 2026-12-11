@@ -18,6 +18,8 @@ try {
   await withDb((conn) => conn.query(assetSchema));
   const scheduleSchema = await fs.readFile(new URL('../sql/staff-schedules.sql', import.meta.url), 'utf8');
   await withDb((conn) => conn.query(scheduleSchema));
+  const accountSchema = await fs.readFile(new URL('../sql/account-permissions.sql', import.meta.url), 'utf8');
+  await withDb((conn) => conn.query(accountSchema));
   console.log('Supabase PostgreSQL 資料表結構已就緒。');
 } finally {
   await shutdown();

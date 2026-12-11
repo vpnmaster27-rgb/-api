@@ -4,7 +4,7 @@ import { keepTask } from '../taskRetention.js';
 import { requireSession } from '../authSessions.js';
 import { takeOverWorkOrder } from '../supervisorTakeover.js';
 import { withDb, withDispatchTransaction } from '../db.js';
-import { taipeiDateKey, taskStartDateKey, taskDeadlineAt, taipeiTimeIsPastDispatch } from '../taskDates.js';
+import { taipeiDateKey, taskStartDateKey, taskDeadlineAt, validDispatchTime, DEFAULT_DISPATCH_TIME } from '../taskDates.js';
 import { rotateScheduledTasks } from '../rotationDispatch.js';
 import { hydrateAssetTasks,loadAssetCatalog,persistTaskAssets } from '../taskAssets.js';
 import { syncCompletedTaskLogs } from '../taskLogSync.js';
@@ -44,7 +44,7 @@ const validTask = (task) => task && typeof task === 'object' && !Array.isArray(t
 function withoutFormData(task) {
   if (!task || typeof task !== 'object' || Array.isArray(task)) return task;
   const { formData: _formData, clientModifiedAt: _time, source: _source, actor: _actor, ...savedTask } = task;
-  return { ...savedTask, dueAt: taskDeadlineAt(savedTask) };
+  return { ...savedTask, dispatchTime:savedTask.dispatchTime??DEFAULT_DISPATCH_TIME, dueAt: taskDeadlineAt(savedTask) };
 }
 
 async function readTasks(conn) {
@@ -61,9 +61,13 @@ async function readTasks(conn) {
 }
 
 async function upsertTask(conn, task, catalog, completions, mutation) {
+  if(task.dispatchTime!=null&&!validDispatchTime(task.dispatchTime))throw Object.assign(new Error('分派時間必須為 HH:mm，例如 08:00'),{status:400});
   let savedTask = withoutFormData(task);
   const [existing] = await conn.query('SELECT payload FROM public.work_orders WHERE id=$1', [String(task.id)]);
   const previous = existing ? JSON.parse(existing.payload) : null;
+  // Older installed Apps do not send this new setting; preserve the DB value.
+  if(task.dispatchTime==null&&previous?.dispatchTime)savedTask.dispatchTime=previous.dispatchTime;
+  if(previous?.mobileDispatchDate)savedTask.dispatchTime=previous.dispatchTime??DEFAULT_DISPATCH_TIME;
   if (mutation) {
     if (mutation.expectedExisting && !previous) {
       throw Object.assign(new Error('工單已刪除，請重新整理'), { status: 409 });
@@ -139,11 +143,8 @@ async function upsertTask(conn, task, catalog, completions, mutation) {
 }
 
 function markForToday(task) {
-  if (task.automationRuleId === 'maintenance-45-items') return task;
-  const today = taipeiDateKey();
-  return taskStartDateKey(task) === today && task.mobileDispatchDate !== today
-    ? { ...task, mobileDispatchDate: today }
-    : task;
+  // Saving a work order only creates a plan, never an actual dispatch.
+  return task;
 }
 
 function completedRetentionHours() {
@@ -269,7 +270,7 @@ tasksRouter.post('/tasks/sync', async (req, res, next) => {
         await conn.query('DELETE FROM public.work_orders WHERE id = $1', [id]);
         deleted++;
       }
-      await rotateScheduledTasks(conn, taipeiDateKey(), taipeiTimeIsPastDispatch());
+      await rotateScheduledTasks(conn, taipeiDateKey(), false);
     });
     // 交易成功後才寫檔
     if (completions.length) await syncCompletedTaskLogs();

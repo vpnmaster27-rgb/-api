@@ -71,9 +71,8 @@
   const TECH_SYNC_HOUR = 9;
   // 上次同步結果快取在瀏覽器，讓非同步時段仍能看到名冊
   const ROSTER_CACHE_KEY = "dispatch-roster-cache-v2";
-  const rosterStatus = user => user.isPresent === false
-    ? { label: "未出勤", cls: "badge-soft-red" }
-    : { label: "執勤中", cls: "badge-soft-blue" };
+  const rosterStatus = user => ({label:user.attendanceLabel||'待同步班表',
+    cls:user.attendanceStatus==='working'?'badge-soft-blue':user.attendanceStatus==='off'?'badge-soft-red':'badge-ghost'});
   // 工單同步到後端後，Web 與 App 使用同一份 WorkOrders 資料。
   const TASK_API = `${API_BASE}/api/tasks`;
   const TASK_MIGRATION_KEY = "dispatch-workorders-migrated-v1";
@@ -238,7 +237,7 @@
   }
 
   function normalizeWorkOrder(order) {
-    const normalized = { ...order, propertyId: "p7", propertyName: "摩天大樓" };
+    const normalized = { ...order, dispatchTime:order.dispatchTime||"08:00", propertyId: "p7", propertyName: "摩天大樓" };
     normalized.dueAt = taskDeadlineAt(order);
     delete normalized.vendorId;
     delete normalized.vendorName;
@@ -1088,6 +1087,14 @@
             <button class="btn btn-ghost btn-sm" id="det-change">變更</button>
           </div>
         </div>
+        <div style="margin-top:16px">
+          <label for="det-dispatch-time">分派時間（必填）</label>
+          <div style="display:flex;gap:8px;margin-top:5px">
+            <input id="det-dispatch-time" type="time" required value="${escapeHtml(wo.dispatchTime||'08:00')}" ${wo.mobileDispatchDate?'disabled':''}>
+            ${!wo.mobileDispatchDate?'<button class="btn btn-ghost btn-sm" id="det-save-dispatch">儲存時間</button>':''}
+          </div>
+          <p style="font-size:12px;color:var(--text-muted)">每天 08:35、13:00、18:00 自動派發，依分派時間順延至下一時段；18:00 後順延至隔天 08:35。${wo.mobileDispatchDate?'此任務已派發，不會重新派發。':''}</p>
+        </div>
         <div class="detail-actions">${nextActions}</div>
 
         <div style="margin-top:18px">
@@ -1103,6 +1110,21 @@
     const wo = state.selectedWO ? getWO(state.selectedWO) : null;
     if (!wo) return;
     const refresh = onAfter || renderWorkOrders;
+    const dispatchButton=$("#det-save-dispatch",root);
+    dispatchButton?.addEventListener('click',async()=>{
+      const time=$("#det-dispatch-time",root).value;
+      if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)){toast('請填寫分派時間','warn');return;}
+      dispatchButton.disabled=true;
+      try{
+        await taskSyncQueue;
+        const response=await fetch(`${TASK_API}/${encodeURIComponent(wo.id)}`,{method:'PUT',headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({...sharedTask(wo),dispatchTime:time,clientModifiedAt:Date.now()})});
+        const result=await response.json();
+        if(!response.ok)throw Error(result.message||'儲存失敗，請重新整理後再試');
+        Object.assign(wo,normalizeWorkOrder(result.task));remoteTasks.set(String(wo.id),JSON.stringify(sharedTask(wo)));persistLocal();
+        toast('分派時間已儲存','success');refresh();
+      }catch(error){toast(error.message,'error');}finally{dispatchButton.disabled=false;}
+    });
     const detTech = $("#det-tech", root);
     if (detTech) {
       const assigneeDraft = window.WebActionGuards.trackAssignee(detTech, { key: `workorder:${wo.id}`, title: wo.title });
@@ -1738,6 +1760,7 @@
   /** 以伺服器時間判斷：今天 09:00 的自動同步是否還沒成功（無資料時改由錯誤卡片處理） */
   function needsManualSync() {
     if (roster.loading || !roster.users.length) return false;
+    if(roster.error)return true;
     if (!clock.calibrated) return Boolean(roster.error); // 連校時都失敗：保守提示
     if (serverNow() < clock.todayNineAt) return false;
     return !roster.fetchedAt || roster.fetchedAt < clock.todayNineAt;
@@ -1747,6 +1770,7 @@
   function syncDue() {
     if (!roster.fetchedAt) return true;
     if (roster.error) return true; // 上次失敗，開啟名冊時再試一次
+    if(serverNow()-roster.fetchedAt>=30000)return true;
     if (!clock.calibrated) return false;
     return serverNow() >= clock.todayNineAt && roster.fetchedAt < clock.todayNineAt;
   }
@@ -1761,11 +1785,12 @@
   /** 依伺服器提供的「下一次 09:00」排定自動同步 */
   function startRosterTimer() {
     stopRosterTimer();
-    if (!clock.nextNineAt) return;
-    const delay = Math.max(1000, clock.nextNineAt - serverNow());
+    const now=serverNow();
+    const boundary=Math.min(now+30000,...roster.users.map(user=>user.attendanceNextChangeAt).filter(time=>Number.isFinite(time)&&time>now));
+    const delay = Math.max(100, boundary-now);
     roster.timer = setTimeout(() => {
       roster.timer = null;
-      if (state.view === "technicians") ensureRosterFresh();
+      if (state.view === "technicians") void loadRoster(false);
     }, delay);
   }
 
@@ -1882,9 +1907,8 @@
     const box = $("#tech-body");
     if (!box) return;
 
-    const nineLabel = String(TECH_SYNC_HOUR).padStart(2, "0") + ":00";
     const bannerText = clock.calibrated
-      ? `⚠️ 今天 ${nineLabel} 的自動同步尚未成功${roster.fetchedAt ? `（最後成功同步：${escapeHtml(fmtServerTime(roster.fetchedAt))}）` : ""}${roster.error ? `：${escapeHtml(roster.error)}` : ""}。請按「立即同步」重試。`
+      ? `⚠️ 班表狀態尚未更新成功${roster.fetchedAt ? `（最後成功同步：${escapeHtml(fmtServerTime(roster.fetchedAt))}）` : ""}${roster.error ? `：${escapeHtml(roster.error)}` : ""}。請按「立即同步」重試。`
       : `⚠️ 目前無法向伺服器校時，無法確認自動同步狀態${roster.error ? `：${escapeHtml(roster.error)}` : ""}。請確認後端 API 後按「立即同步」重試。`;
     const banner = needsManualSync()
       ? `<div class="sync-warning">
@@ -1911,13 +1935,14 @@
         ${banner}
         <div class="table-wrap">
           <table class="data">
-            <thead><tr><th style="width:70px">#</th><th>使用者名稱</th><th>職稱</th><th style="width:180px">狀態</th></tr></thead>
+            <thead><tr><th style="width:70px">#</th><th>使用者名稱</th><th>職稱</th><th style="width:220px">班表出勤狀態</th></tr></thead>
             <tbody>
               ${roster.users.map((u, i) => `<tr>
                 <td class="mono">${String(i + 1).padStart(2, "0")}</td>
                 <td class="cell-title">👷 ${escapeHtml(u.username)}</td>
                 <td>${escapeHtml(u.group || "—")}</td>
-                <td><span class="badge ${rosterStatus(u).cls}">${rosterStatus(u).label}</span></td>
+                <td><span class="badge ${rosterStatus(u).cls}">${escapeHtml(rosterStatus(u).label)}</span>
+                  ${u.shiftCode?`<div class="cell-sub">${escapeHtml(u.shiftCode)}${u.shiftStartAt&&u.shiftEndAt?` · ${escapeHtml(fmtServerTime(u.shiftStartAt))}～${escapeHtml(fmtServerTime(u.shiftEndAt))}`:''}</div>`:''}</td>
               </tr>`).join("")}
             </tbody>
           </table>
@@ -2255,6 +2280,7 @@
             createdAt: prev?.createdAt || Date.now(),
             dueAt: taskDeadlineAt({ startAt }),
             startAt,
+            dispatchTime: prev?.dispatchTime || '08:00',
             hours: Number(task.hours) || 0,
             requiredPeople: Number(task.people) || 1,
             itemNo: Array.isArray(message.items) ? message.items.findIndex((item) => item.name === task.name) + 1 : null,

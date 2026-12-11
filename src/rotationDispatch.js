@@ -1,11 +1,13 @@
 import { rotationKey, remainingMembers, chooseRotation } from './taskRotation.js';
-import { taskStartDateKey } from './taskDates.js';
+import { taskStartDateKey,taskDispatchAt,taipeiDateKey,taipeiTimeIsPastDispatch,DEFAULT_DISPATCH_TIME } from './taskDates.js';
 import { createHash } from 'node:crypto';
 import { isPresentForDispatch, applyAttendanceResult, attendanceSupervisor } from './dispatchAttendance.js';
 import { loadStaffSchedules } from './staffSchedule.js';
 import { loadMechanicalPeople } from './mechanicalStaff.js';
 
 export async function rotateScheduledTasks(conn, dateKey, dispatchToday = false, attendanceCheck = isPresentForDispatch, options = {}) {
+  const now=options.now??Date.now();
+  const actualDue=task=>dispatchToday&&dateKey===taipeiDateKey(now)&&taipeiTimeIsPastDispatch(now)&&taskDispatchAt(task)>0&&taskDispatchAt(task)<=now;
   const people = await loadMechanicalPeople(conn);
   if (!people.length) return 0;
   const schedule=await loadStaffSchedules(conn,dateKey);
@@ -33,12 +35,12 @@ export async function rotateScheduledTasks(conn, dateKey, dispatchToday = false,
     await conn.query('INSERT INTO public.task_auto_assignments (work_order_id, task_key, assignment) VALUES ($1,$2,$3::jsonb) ON CONFLICT (work_order_id) DO NOTHING', [task.id, rotationKey(task), JSON.stringify(assignment)]);
     logs.set(task.id, assignment);
   };
-  const ordered = tasks.slice().sort((a,b) => String(taskStartDateKey(a)).localeCompare(String(taskStartDateKey(b))) || (Number(b.hours)||0)-(Number(a.hours)||0) || String(a.id).localeCompare(String(b.id)));
+  const ordered = tasks.slice().sort((a,b) => Number(actualDue(b))-Number(actualDue(a)) || String(taskStartDateKey(a)).localeCompare(String(taskStartDateKey(b))) || (Number(b.hours)||0)-(Number(a.hours)||0) || String(a.id).localeCompare(String(b.id)));
   // Seed old, already dispatched jobs using the original automation timeline,
   // never the person selected later by a manual transfer.
   for (const task of ordered) {
     const key = rotationKey(task), date = taskStartDateKey(task);
-    if (!key || !date || logs.has(task.id) || !(date < dateKey || (task.mobileDispatchDate && task.mobileDispatchDate <= dateKey))) continue;
+    if (!key || !date || logs.has(task.id) || (!task.mobileDispatchDate&&(task.dispatchTime||task.autoAssignment?.preview)) || !(date < dateKey || (task.mobileDispatchDate && task.mobileDispatchDate <= dateKey))) continue;
     const originalName = task.timeline?.find(t => /依自動化規則排程，指派給/.test(t.text || ''))?.text?.split('：').at(-1)?.trim();
     const original = task.autoAssignment?.account
       ? people.find(p => String(p.account) === String(task.autoAssignment.account))
@@ -53,7 +55,7 @@ export async function rotateScheduledTasks(conn, dateKey, dispatchToday = false,
   }
   for (const task of tasks) {
     const date = taskStartDateKey(task), logged = logs.get(task.id);
-    if (logged?.account) occupy(date, logged.account, task.hours);
+    if (logged?.account) occupy(logged.date||date, logged.account, task.hours);
     else if (!rotationKey(task)) {
       const person = people.find(p => String(p.id) === String(task.technicianId) || p.username === task.technicianId);
       if (person) occupy(date, person.account, task.hours);
@@ -68,20 +70,21 @@ export async function rotateScheduledTasks(conn, dateKey, dispatchToday = false,
   };
   for (const task of ordered) {
     const date = taskStartDateKey(task), key = rotationKey(task);
-    if (!key || !date || date < dateKey || logs.has(task.id) || task.status === 'done' || task.mobileStatus === 'done'
+    if (!key || !date || (date < dateKey&&!actualDue(task)) || logs.has(task.id) || task.status === 'done' || task.mobileStatus === 'done'
       || task.acceptedAt || task.transferredAt || task.assignedBy || (options.throughDate&&date>options.throughDate)
       || ['waiting_upload','uploaded','parts'].includes(task.mobileStatus) || task.status==='parts'
       || (options.coveredOnly&&!schedule.days.has(date))) continue;
-    const actual = dispatchToday && date === dateKey;
+    const actual = actualDue(task);
+    const assignmentDate=actual?dateKey:taipeiDateKey(taskDispatchAt(task));
     if (!actual && !persisted) await persistStates();
     const state = states.get(key) || {};
     let nonce = 0;
     const random = () => createHash('sha256').update(`${task.id}:${state.round || 1}:${nonce++}`).digest().readUInt32BE(0) / 4294967296;
-    const scheduledAccounts=schedule.days.has(date)?new Set(people.filter(p=>schedule.entries.get(`${date}:${p.account}`)?.is_working===true).map(p=>String(p.account))):null;
-    const person = chooseRotation(state, people, dailyFor(date), hours, random,scheduledAccounts);
+    const scheduledAccounts=schedule.days.has(assignmentDate)?new Set(people.filter(p=>schedule.entries.get(`${assignmentDate}:${p.account}`)?.is_working===true).map(p=>String(p.account))):null;
+    const person = chooseRotation(state, people, dailyFor(assignmentDate), hours, random,scheduledAccounts);
     if (!person) {
       if(scheduledAccounts){
-        const waiting={...task,technicianId:null,technicianName:null,assignedTo:null,assignedToId:null,assignedAccount:null,
+        const waiting={...task,dispatchTime:task.dispatchTime??DEFAULT_DISPATCH_TIME,technicianId:null,technicianName:null,assignedTo:null,assignedToId:null,assignedAccount:null,
           assignedSupervisor:false,assignmentSource:'schedule_pending',unassignedReason:null,status:'pending',mobileStatus:'todo',
           autoAssignment:{account:null,round:state.round,date,preview:!actual,scheduleDigest:schedule.days.get(date),reason:'no_scheduled_candidate'}};
         delete waiting.mobileDispatchDate;
@@ -90,11 +93,11 @@ export async function rotateScheduledTasks(conn, dateKey, dispatchToday = false,
       continue;
     }
     states.set(key,state);
-    occupy(date,person.account,task.hours);
-    const shift=schedule.entries.get(`${date}:${person.account}`);
-    const assignment = { account: Number(person.account), username: person.username, round: state.round, date, members: [...state.members], preview: !actual,
-      ...(scheduledAccounts?{scheduleDigest:schedule.days.get(date),scheduledWorking:shift?.is_working===true,shiftCode:shift?.shift_code??null}: {}) };
-    let next = { ...task, autoAssignment: assignment };
+    occupy(assignmentDate,person.account,task.hours);
+    const shift=schedule.entries.get(`${assignmentDate}:${person.account}`);
+    const assignment = { account: Number(person.account), username: person.username, round: state.round, date:assignmentDate,scheduledDate:date, members: [...state.members], preview: !actual,
+      ...(scheduledAccounts?{scheduleDigest:schedule.days.get(assignmentDate),scheduledWorking:shift?.is_working===true,shiftCode:shift?.shift_code??null}: {}) };
+    let next = { ...task, dispatchTime:task.dispatchTime??DEFAULT_DISPATCH_TIME, autoAssignment: assignment };
     if (!task.transferredAt && !task.assignedBy) Object.assign(next, {
       technicianId: Number(person.id), technicianName: person.username, assignedTo: person.username,
       assignedToId: Number(person.account), assignedAccount: Number(person.account),
@@ -107,6 +110,7 @@ export async function rotateScheduledTasks(conn, dateKey, dispatchToday = false,
       next = applyAttendanceResult(next, present, supervisor);
       await saveLog(task,assignment);
       next.mobileDispatchDate = dateKey;
+      next.mobileDispatchedAt = now;
       next.timeline = [...(task.timeline || []), { time: Date.now(), text: `自動輪派第 ${state.round} 輪：${person.username}` }];
       if (next.assignmentSource === 'automatic_supervisor') next.timeline.push({time:Date.now(),text:`自動轉交主管：${person.username} 未出勤 → ${next.technicianName}（未分派）`});
       count++;

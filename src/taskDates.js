@@ -39,27 +39,27 @@ export function taskStartDateKey(task) {
 }
 
 export function nextDailyDispatchAt(now = Date.now()) {
-  const current = new Date(now);
-  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
-    timeZone: TASK_TIME_ZONE,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).formatToParts(current).map(({ type, value }) => [type, value]));
-  // Asia/Taipei is UTC+08:00 and has no daylight saving transition.
-  let target = Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day), 1, 2);
-  if (target <= now) target += 24 * 60 * 60 * 1000;
-  return target;
+  const midnight = Date.parse(`${taipeiDateKey(now)}T00:00:00+08:00`);
+  return DISPATCH_MINUTES.map(minute=>midnight+minute*60000).find(time=>time>now)
+    ?? midnight+86400000+DISPATCH_MINUTES[0]*60000;
 }
 
+export const DISPATCH_TIMES = Object.freeze(['08:35','13:00','18:00']);
+const DISPATCH_MINUTES = [515,780,1080];
+export const DEFAULT_DISPATCH_TIME = '08:00';
+export const validDispatchTime = value => typeof value==='string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
+export function taskDispatchAt(task) {
+  const date=taskStartDateKey(task);
+  if(!date)return null;
+  const time=validDispatchTime(task.dispatchTime)?task.dispatchTime:DEFAULT_DISPATCH_TIME;
+  const [hour,minute]=time.split(':').map(Number), requested=hour*60+minute;
+  const slot=DISPATCH_MINUTES.find(value=>value>=requested);
+  return Date.parse(`${date}T00:00:00+08:00`)+(slot??(1440+DISPATCH_MINUTES[0]))*60000;
+}
+
+// Only the scheduled minute may create actual assignments. Startup, syncing,
+// roster changes and missed-slot retries must wait for the next fixed slot.
 export function taipeiTimeIsPastDispatch(now = Date.now()) {
-  const current = new Date(now);
-  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
-    timeZone: TASK_TIME_ZONE,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).formatToParts(current).map(({ type, value }) => [type, value]));
-  const target = Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day), 1, 2);
-  return now >= target;
+  const midnight=Date.parse(`${taipeiDateKey(now)}T00:00:00+08:00`);
+  return DISPATCH_MINUTES.includes(Math.floor((now-midnight)/60000));
 }
