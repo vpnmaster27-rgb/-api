@@ -66,7 +66,7 @@ test('scheduler failure waits for the next fixed slot rather than retrying a min
   const scheduled=[];
   class Clock extends Date{static now(){return at('08:35');}}
   const context=vm.createContext({withDispatchTransaction:async()=>{throw Error('database unavailable');},
-    taskDispatchAt,taipeiDateKey,taipeiTimeIsPastDispatch,nextDailyDispatchAt,DEFAULT_DISPATCH_TIME,Date:Clock,
+    taskDispatchAt,taipeiDateKey:time=>taipeiDateKey(time??Clock.now()),taipeiTimeIsPastDispatch:time=>taipeiTimeIsPastDispatch(time??Clock.now()),nextDailyDispatchAt:time=>nextDailyDispatchAt(time??Clock.now()),DEFAULT_DISPATCH_TIME,Date:Clock,
     console:{error(){},log(){}},setTimeout:(fn,delay)=>{scheduled.push(delay);return 1;},clearTimeout(){}});
   vm.runInContext(source,context);const stop=context.start();await new Promise(setImmediate);
   assert.deepEqual(scheduled,[at('13:00')-at('08:35')]);stop();

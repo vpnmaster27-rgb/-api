@@ -113,16 +113,18 @@ export function appendTaskLog(entry) {
         const lines=content.split('\n');
         const index=lines.findIndex(value=>value.endsWith(marker));
         if(lines[index]!==line){lines[index]=line;await writeFile(file,lines.join('\n'),'utf8');}
-        return;
+        return true;
       }
-      if (content !== null && !marker && content.includes(line)) return;
+      if (content !== null && !marker && content.includes(line)) return true;
       // 新檔案先寫一行表頭，方便人工辨識是哪棟、哪個月
       if (content === null) {
         await writeFile(file, `# ${building}　${monthKey} 任務處理紀錄（每筆一行）\n`, 'utf8');
       }
       await appendFile(file, `${line}\n`, 'utf8');
+      return true;
     } catch (error) {
       console.error('[task-log] 無法寫入任務紀錄', file, error?.message || error);
+      return false;
     }
   });
   queue = work.catch(() => undefined);

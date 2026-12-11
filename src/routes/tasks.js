@@ -9,6 +9,7 @@ import { rotateScheduledTasks } from '../rotationDispatch.js';
 import { hydrateAssetTasks,loadAssetCatalog,persistTaskAssets } from '../taskAssets.js';
 import { syncCompletedTaskLogs } from '../taskLogSync.js';
 import { assertLatestMutation, mutationTime, stampTask, WEB_OPERATOR } from '../taskMutation.js';
+import {readCache} from '../readCache.js';
 
 export const tasksRouter = Router();
 
@@ -48,7 +49,7 @@ function withoutFormData(task) {
 }
 
 async function readTasks(conn) {
-  const rows = await conn.query('SELECT payload FROM public.work_orders ORDER BY updated_at DESC');
+  const rows = (await readCache.rows(conn,'work_orders')).sort((a,b)=>Number(b.updated_at)-Number(a.updated_at));
   const tasks = (rows ?? []).flatMap((row) => {
     try {
       const task = JSON.parse(String(row.payload ?? ''));

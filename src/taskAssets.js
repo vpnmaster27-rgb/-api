@@ -1,3 +1,4 @@
+import {readCache} from './readCache.js';
 export const COBIE_SECTION='【COBie設備與樓層】';
 
 export async function loadAssetCatalog(conn) {
@@ -41,7 +42,7 @@ export function decorateAssetTask(task,catalog) {
 }
 
 export async function hydrateAssetTasks(conn,tasks,catalog) {
-  const data=catalog||await loadAssetCatalog(conn);
+  const data=catalog||await readCache.value(conn,'asset-catalog',['assets','asset_categories','asset_spaces','asset_floors','maintenance_asset_rules','work_order_assets'],()=>loadAssetCatalog(conn));
   return tasks.map(task=>decorateAssetTask(task,data));
 }
 

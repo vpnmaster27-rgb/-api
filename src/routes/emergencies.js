@@ -6,6 +6,7 @@ import { syncCompletedTaskLogs } from '../taskLogSync.js';
 import { ownsRepair,repairStatus,repairError,changeRepairStatus,pauseRepairClock } from '../repairTasks.js';
 import { WEB_OPERATOR,stampTask } from '../taskMutation.js';
 import { isTestOperator,sensorAction } from '../sensorDispatch.js';
+import {readCache} from '../readCache.js';
 
 export const emergenciesRouter=Router();
 emergenciesRouter.use('/emergencies',requireSession);
@@ -24,12 +25,12 @@ const uuid=id=>{
   return value;
 };
 const listEmergencies=run(async(req,res)=>{
-  const rows=await withDb(c=>c.query(`SELECT payload,revision FROM public.emergency_tasks
-    WHERE CASE WHEN payload->>'sensorTest'='true'
-      THEN ($3::boolean OR $4::boolean) AND payload->>'sensorVisible'='true'
-      ELSE ($1::boolean OR payload->>'assignedToId'=$2
-        OR ((payload->>'assignedToId') IS NULL AND status IN ('OPEN','UNASSIGNED'))) END
-    ORDER BY updated_at DESC,id`,[req.authUser.supervisor===true,String(req.authUser.account),isTestOperator(req.authUser),req.webAdministrator===true]));
+  const rows=(await withDb(c=>readCache.rows(c,'emergency_tasks'))).filter(row=>{
+    const task=row.payload;
+    if(String(task.sensorTest)==='true')return (isTestOperator(req.authUser)||req.webAdministrator===true)&&String(task.sensorVisible)==='true';
+    return req.authUser.supervisor===true||String(task.assignedToId)===String(req.authUser.account)
+      ||(task.assignedToId==null&&['OPEN','UNASSIGNED'].includes(row.status));
+  }).sort((a,b)=>Number(b.updated_at)-Number(a.updated_at)||String(a.id).localeCompare(String(b.id)));
   const tasks=rows.map(taskFrom).filter(task=>keepTask(task));
   const result={tasks};
   if(req.webAdministrator){

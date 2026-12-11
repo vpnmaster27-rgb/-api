@@ -4,6 +4,7 @@ import { withDb, withDispatchTransaction } from '../db.js';
 import { requireSession } from '../authSessions.js';
 import { syncCompletedTaskLogs } from '../taskLogSync.js';
 import { ownsRepair, repairStatus, repairError, checkRepairWrite, changeRepairStatus, transferRepair } from '../repairTasks.js';
+import {readCache} from '../readCache.js';
 
 export const repairsRouter = Router();
 repairsRouter.use('/repairs', requireSession);
@@ -42,7 +43,7 @@ async function insertRepair(conn, body, user, legacy = false) {
   return taskFrom(current);
 }
 repairsRouter.get('/repairs', run(async (req,res) => {
-  const rows = await withDb(c => c.query('SELECT payload,revision FROM public.repair_tasks WHERE $1::boolean OR payload->>\'assignedToId\'=$2 ORDER BY updated_at DESC', [req.authUser.supervisor === true, String(req.authUser.account)]));
+  const rows = (await withDb(c => readCache.rows(c,'repair_tasks'))).filter(row=>req.authUser.supervisor===true||String(row.payload.assignedToId)===String(req.authUser.account)).sort((a,b)=>Number(b.updated_at)-Number(a.updated_at));
   res.set('Cache-Control','no-store').json({ tasks: rows.map(taskFrom).filter(task=>keepTask(task)) });
 }));
 repairsRouter.post('/repairs', run(async (req,res) => {

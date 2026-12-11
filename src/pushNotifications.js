@@ -1,8 +1,10 @@
 import { withDispatchTransaction } from './db.js';
 import { taipeiDateKey } from './taskDates.js';
+import {readCache} from './readCache.js';
 
 const signature = t => [t.assignedAccount ?? t.assignedToId ?? t.technicianId ?? t.assignedTo ?? t.technicianName ?? '', t.mobileDispatchDate || '', t.transferredAt || '',t.mobileDispatchDate && t.mobileDispatchDate<=taipeiDateKey()?'ready':'future'].join('|');
 const headers = () => ({ 'Content-Type': 'application/json', ...(process.env.EXPO_ACCESS_TOKEN ? { Authorization: `Bearer ${process.env.EXPO_ACCESS_TOKEN}` } : {}) });
+const observedSignatures=new Map();
 
 // Durable notification events; delivery always rechecks the device's latest owner.
 export async function queueUserNotification(conn, userId, title, body, taskId = null) {
@@ -12,14 +14,27 @@ export async function queueUserNotification(conn, userId, title, body, taskId = 
 }
 
 export async function runPushCycle() {
+  const observed=[];
   await withDispatchTransaction(async conn => {
-    const rows = await conn.query('SELECT id,payload FROM public.work_orders');
-    const users = await conn.query('SELECT id,account,username,supervisor FROM public.users');
-    const state = new Map((await conn.query('SELECT task_id,signature FROM public.app_notification_state')).map(row=>[row.task_id,row.signature]));
+    const rows = await readCache.rows(conn,'work_orders');
+    const emergencies=await readCache.rows(conn,'emergency_tasks');
+    const candidates=new Set();
+    for(const row of rows){
+      try{const task=JSON.parse(row.payload),sig=signature(task);if(observedSignatures.get(row.id)!==sig)candidates.add(row.id);}catch{}
+    }
+    for(const row of emergencies){
+      const task=row.payload;if(task.sensorTest===true)continue;
+      const available=task.assignedToId==null&&['todo','unassigned'].includes(task.mobileStatus),sig=signature(task)+'|'+(available?'shared':'assigned');
+      if(observedSignatures.get(task.id)!==sig)candidates.add(task.id);
+    }
+    const users = candidates.size?await conn.query('SELECT id,account,username,supervisor FROM public.users'):[];
+    const state = new Map((candidates.size?await conn.query('SELECT task_id,signature FROM public.app_notification_state WHERE task_id=ANY($1::text[])',[[...candidates]]):[]).map(row=>[row.task_id,row.signature]));
     for (const row of rows) {
       let task;
       try { task = JSON.parse(row.payload); } catch { continue; }
       const sig = signature(task);
+      if(!candidates.has(row.id))continue;
+      observed.push([row.id,sig]);
       if (state.get(row.id) === sig) continue;
       await conn.query('INSERT INTO public.app_notification_state(task_id,signature) VALUES($1,$2) ON CONFLICT(task_id) DO UPDATE SET signature=EXCLUDED.signature', [row.id,sig]);
       if (!task.mobileDispatchDate || task.mobileDispatchDate > taipeiDateKey() || task.status === 'done' || task.mobileStatus === 'done') continue;
@@ -29,10 +44,11 @@ export async function runPushCycle() {
           : users.find(u => u.username === (task.assignedTo || task.technicianName));
       if (person) await queueUserNotification(conn, person.id, '新任務通知', `${person.username}，您有新的指派任務：${task.title || '請查看任務清單'}`, row.id);
     }
-    const emergencies=await conn.query('SELECT payload FROM public.emergency_tasks');
     for(const row of emergencies){
       if(row.payload.sensorTest===true)continue;
       const task=row.payload,available=task.assignedToId==null&&['todo','unassigned'].includes(task.mobileStatus),sig=signature(task)+'|'+(available?'shared':'assigned');
+      if(!candidates.has(task.id))continue;
+      observed.push([task.id,sig]);
       if(state.get(task.id)===sig)continue;
       await conn.query('INSERT INTO public.app_notification_state(task_id,signature) VALUES($1,$2) ON CONFLICT(task_id) DO UPDATE SET signature=EXCLUDED.signature',[task.id,sig]);
       if(task.status==='done')continue;
@@ -69,6 +85,8 @@ export async function runPushCycle() {
       }
     }
   });
+  // A rolled-back notification must be retried, never acknowledged in memory.
+  for(const [id,sig]of observed)observedSignatures.set(id,sig);
 }
 
 export function startPushNotifications() {

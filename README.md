@@ -92,6 +92,14 @@ log/摩天大樓/2026-12-摩天大樓.txt
 
 ## 週期任務輪派
 
+## 讀取快取與增量 log
+
+`sql/read-cache.sql` 以資料庫交易中的 trigger 更新 `read_revisions` 和每筆最新 `read_changes`。API、推播及設備主檔快取使用小型版本查詢驗證；只有新增、修改或刪除的工單才重新傳輸內容。同時支援其他API實例及直接SQL修改，轉派／接取／完成等寫入路徑仍直接驗證資料庫。首次啟動載入快取，後續並行讀取共用載入結果；權限過濾仍依目前登入者處理。
+
+log每60秒依各表變更版本增量同步，並在各自的 `TASK_LOG_DIR/.sync-cursor.json` 保存進度。只有所有log成功寫入後才更新進度；磁碟寫入失敗會在下次重試，紀錄ID防止重複。重新啟動時讀取進度，沒有歷史內容變更就不重抓；新環境沒有log和進度時會補齊歷史。要主動完整重建log，可在停止該API後移除其 `.sync-cursor.json` 再啟動。資料庫內歷史不刪除，App／Web原有14天顯示保留規則維持。
+
+驗證：`node --test scripts/read-cache-test.mjs scripts/push-cache-test.mjs scripts/incremental-log-test.mjs`；增量log測試需提供既有DB環境變數以載入後端模組，但測試資料與輸出目錄使用獨立模擬資料。
+
 新增帳號：`POST /api/users`（舊 `/api/register` 為相同受保護入口）需帶有效登入 Bearer token，並由DB `users.can_create_accounts=true` 授權；`supervisor` 或管理員組別不代替此權限。必填 `account`、`username`、`group`（職稱）及 `role`（組別），組別可選管理員、機電、清潔、保全。新帳號初始密碼123456、首次登入需設定密碼、`supervisor=false`、`can_create_accounts=false`。App設定頁提供入口。`sql/account-permissions.sql` 包含欄位結構，登入／恢復登入回傳 `canCreateAccounts`，公開名冊不回傳此權限欄位。可執行 `node --test scripts/account-creation-test.mjs` 及 `node scripts/account-creation-integration.mjs` 驗證，後者建立並清除一筆非機電測試帳號。
 
 年度保養工單依大樓及任務名稱各自輪派。後端每天 08:35、13:00、18:00（Asia/Taipei）讀取符合機電派工資格的非主管帳號；一輪名單建立後，所有仍合資格的成員各自自動分派一次，才進下一輪。新帳號於下一輪加入，已離職或改為主管的帳號不阻擋本輪完成。候選人先遵守輪派，再盡量避免當天重複，並兼顧分派工時。

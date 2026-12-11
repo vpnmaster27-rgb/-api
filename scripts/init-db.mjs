@@ -20,6 +20,8 @@ try {
   await withDb((conn) => conn.query(scheduleSchema));
   const accountSchema = await fs.readFile(new URL('../sql/account-permissions.sql', import.meta.url), 'utf8');
   await withDb((conn) => conn.query(accountSchema));
+  const cacheSchema = await fs.readFile(new URL('../sql/read-cache.sql', import.meta.url), 'utf8');
+  await withDb((conn) => conn.query(cacheSchema));
   console.log('Supabase PostgreSQL 資料表結構已就緒。');
 } finally {
   await shutdown();
