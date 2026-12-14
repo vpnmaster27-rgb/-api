@@ -2,6 +2,10 @@
 
 ## Render Web Service
 
+若版本包含「大樓主檔」與「例行任務總覽」，請在已匯入 COBie 的目標資料庫執行一次 `npm run db:maintenance`（工作目錄是本 API 的 package.json 所在資料夾）。這個指令新增設備保養分鐘、例行任務與設備關聯，並補入既有的 45 個工項，可以重複執行。資料庫更新完成後再發佈 API 與 site。設備時間以分鐘填寫。
+
+主檔 API 沿用現有 Web 的系統管理員模式。能連到此 API 的使用者即可讀寫主檔，包括 COBie 中原有的聯絡欄位。上線時須依管理網站的使用範圍配置存取權限。
+
 - Root Directory：`web/backend`
 - Runtime：Node
 - Build Command：`npm ci`

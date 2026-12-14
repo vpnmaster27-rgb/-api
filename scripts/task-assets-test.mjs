@@ -6,6 +6,13 @@ import {decorateAssetTask,COBIE_SECTION} from '../src/taskAssets.js';
 
 const asset=(id,name,floor,level)=>({id,name,floor,level_order:level,floor_category:'ABOVEGROUND',facility_id:'p7',category_id:'tower',category:'冷卻水塔',manufacturer:'maker',model_number:null,tag_number:name,description:'設備規格',property_memo:null});
 const catalog={assets:[asset('1','CT-1','48F',48),asset('2','CT-2','15F',15)],rules:[{facility_id:'p7',task_title:'冷卻水塔清洗',category_id:'tower'}],explicit:[]};
+test('a routine template keeps its selected equipment even when its title matches a broader rule',()=>{
+  const task={id:'new',title:'冷卻水塔清洗',propertyId:'p7',routineAssetIds:['2'],hours:0.5};
+  const result=decorateAssetTask(task,catalog);
+  assert.deepEqual(result.assetIds,['2']);
+  assert.equal(result.assetMatchSource,'explicit');
+  assert.equal(result.hours,0.5);
+});
 test('batch job has multiple assets, floor-only location, preserves work order identity and schedule',()=>{
   const task={id:'job',title:'冷卻水塔清洗',propertyId:'p7',description:'原始工作說明',assignedAccount:101057,hours:4,startAt:123,mobileStatus:'todo'};
   const mapped=decorateAssetTask(task,catalog);

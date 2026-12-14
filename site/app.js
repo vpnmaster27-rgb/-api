@@ -67,7 +67,7 @@
   // 直接用瀏覽器開啟 index.html 時，API 預設在 http://localhost:3000。
   // 若 API 換了埠號或主機，可在 index.html 載入 app.js 前先設定 window.DISPATCH_API_BASE。
   const API_BASE = String(window.DISPATCH_API_BASE || "https://dispatch-api-nrv9.onrender.com").replace(/\/+$/, "");
-  // 技師名冊每天 09:00 自動同步一次（以伺服器／本機系統時間為準）
+  // 人員名冊依伺服器台北時間及班表時段更新，至多30秒同步一次。
   const TECH_SYNC_HOUR = 9;
   // 上次同步結果快取在瀏覽器，讓非同步時段仍能看到名冊
   const ROSTER_CACHE_KEY = "dispatch-roster-cache-v2";
@@ -237,7 +237,7 @@
   }
 
   function normalizeWorkOrder(order) {
-    const normalized = { ...order, dispatchTime:order.dispatchTime||"08:00", propertyId: "p7", propertyName: "摩天大樓" };
+    const normalized = { ...order, dispatchTime:order.dispatchTime||"08:00", propertyId: order.routineFacilityId || "p7", propertyName: order.routineFacilityName || "摩天大樓" };
     normalized.dueAt = taskDeadlineAt(order);
     delete normalized.vendorId;
     delete normalized.vendorName;
@@ -307,7 +307,7 @@
   }
 
   function taskRefreshBlocked() {
-    return document.visibilityState === "hidden" || !$("#main") || state.view === "rules"
+    return document.visibilityState === "hidden" || !$("#main") || ["rules","buildingMaster","routineOverview"].includes(state.view)
       || Boolean(document.querySelector(".modal-backdrop, .sheet-backdrop"))
       || Boolean(document.activeElement?.matches("input, textarea, select, [contenteditable='true']"));
   }
@@ -620,6 +620,8 @@
     { id: "kanban", label: "派工看板", ico: "🗂️" },
     { id: "schedule", label: "行事曆", ico: "📅" },
     { id: "technicians", label: "人員名冊", ico: "👷" },
+    { id: "buildingMaster", label: "大樓主檔", ico: "🏢" },
+    { id: "routineOverview", label: "例行任務總覽", ico: "🛠️" },
     { id: "reports", label: "報表", ico: "📈" },
     { id: "rules", label: "自動化規則", ico: "⚙️" },
   ];
@@ -628,6 +630,7 @@
     dashboard: "營運總覽", workorders: "工單管理", kanban: "派工看板",
     schedule: "維修行事曆", technicians: "人員名冊",
     reports: "報表分析", rules: "自動化規則",
+    buildingMaster: "大樓主檔", routineOverview: "例行任務總覽",
   };
 
   function navigate(view, selectedWO = null) {
@@ -659,6 +662,8 @@
       schedule: renderSchedule,
       technicians: renderTechnicians,
       reports: renderReports,
+      buildingMaster: () => window.MaintenanceMaster.mount($("#main"), API_BASE, "catalog"),
+      routineOverview: () => window.MaintenanceMaster.mount($("#main"), API_BASE, "routines"),
       rules: renderRules,
     };
     (renderers[view] || renderDashboard)();
@@ -1093,7 +1098,7 @@
             <input id="det-dispatch-time" type="time" required value="${escapeHtml(wo.dispatchTime||'08:00')}" ${wo.mobileDispatchDate?'disabled':''}>
             ${!wo.mobileDispatchDate?'<button class="btn btn-ghost btn-sm" id="det-save-dispatch">儲存時間</button>':''}
           </div>
-          <p style="font-size:12px;color:var(--text-muted)">每天 08:35、13:00、18:00 自動派發，依分派時間順延至下一時段；18:00 後順延至隔天 08:35。${wo.mobileDispatchDate?'此任務已派發，不會重新派發。':''}</p>
+          <p style="font-size:12px;color:var(--text-muted)">每天 08:35 派發 08:35～13:00 前的任務；13:00 派發 13:00～18:00 前的任務；18:00 派發當天 18:00～隔天 08:35 前的任務。${wo.mobileDispatchDate?'此任務已派發，不會重新派發。':''}</p>
         </div>
         <div class="detail-actions">${nextActions}</div>
 
@@ -1782,7 +1787,7 @@
     }
   }
 
-  /** 依伺服器提供的「下一次 09:00」排定自動同步 */
+  /** 在班別起訖點或30秒後同步，避免整天停留在舊出勤狀態。 */
   function startRosterTimer() {
     stopRosterTimer();
     const now=serverNow();
@@ -2226,6 +2231,8 @@
       const matchesExistingPlan = entries.length > 0 && entries.every(({ date, entry }) => {
         const current = getWO(`auto-${planYear}-${date}-${automationTaskHash(entry.task.name)}`);
         return current && Number(current.hours) === Number(entry.task.hours)
+          && Number(current.requiredPeople) === Number(entry.task.people)
+          && JSON.stringify(current.routineAssetIds || []) === JSON.stringify(entry.task.routineAssetIds || [])
           && current.startAt === Date.parse(`${date}T09:00:00+08:00`)
           && current.dueAt === taskDeadlineAt(current)
           && staff.some((user) => String(user.id) === String(current.technicianId));
@@ -2249,7 +2256,7 @@
           const task = entry.task;
           const id = `auto-${planYear}-${date}-${automationTaskHash(task.name)}`;
           const prev = getWO(id);
-          if (prev?.status === "done") {
+          if (prev && (prev.status === "done" || prev.mobileDispatchDate || prev.acceptedAt || prev.transferredAt)) {
             desired.set(id, prev);
             return;
           }
@@ -2269,7 +2276,11 @@
             category,
             priority: "medium",
             status: prev?.status || "pending",
-            propertyId: "p7",
+            propertyId: task.facilityId || "p7",
+            routineFacilityId: task.facilityId,
+            routineFacilityName: task.facilityName,
+            propertyName: task.facilityName || "摩天大樓",
+            routineAssetIds: task.routineAssetIds,
             unit: "共用機電設備",
             technicianId: assigned.id,
             technicianName: assigned.username,
@@ -2300,7 +2311,7 @@
       const nextOrders = db.workOrders.filter((order) => {
         if (!isAutomationScheduledOrder(order)) return true;
         const key = order.startAt ? automationDateKey(order.startAt) : null;
-        if (!key || !inRange(key) || desired.has(order.id) || order.status === "done") return true;
+        if (!key || !inRange(key) || desired.has(order.id) || order.status === "done" || order.mobileDispatchDate || order.acceptedAt || order.transferredAt) return true;
         return false;
       });
       desired.forEach((order, id) => {
@@ -2344,7 +2355,8 @@
     if (!frame || (window.location.origin !== "null" && event.origin !== window.location.origin) || event.source !== frame.contentWindow) return;
     if (event.data?.source === "maintenance-automation-ready") {
       const reply = (message) => event.source.postMessage(message, window.location.origin === "null" ? "*" : window.location.origin);
-      Promise.all([refreshAutomationRoster(), loadOfficialCalendars()]).then(([, calendars]) => reply({ source: "maintenance-automation-config", staffCount: automationStaff().length, calendars }))
+      Promise.all([refreshAutomationRoster(), loadOfficialCalendars(), window.MaintenanceMaster.loadRoutines(API_BASE)])
+        .then(([, calendars, routines]) => reply({ source: "maintenance-automation-config", staffCount: automationStaff().length, calendars, routines }))
         .catch((error) => reply({ source: "maintenance-automation-config", staffCount: 0, message: error.message }));
       return;
     }

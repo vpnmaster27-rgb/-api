@@ -15,6 +15,15 @@
     <script src="./official-calendar-client.js" defer></script>
     <script src="./web-action-guards.js" defer></script>
     <script src="./emergency-panel.js" defer></script>
+    <link rel="stylesheet" href="./maintenance-master.css" />
+    <script src="./maintenance-master.js" defer></script>
+    <script>
+      // Double-clicking the local index uses the local API started by start-api.cmd.
+      // Hosted websites retain the configured Render API.
+      if (location.protocol === 'file:' && !window.DISPATCH_API_BASE) {
+        window.DISPATCH_API_BASE = 'http://127.0.0.1:3000';
+      }
+    </script>
     <script src="./app.js" defer></script>
   </body>
 </html>

@@ -1,0 +1,16 @@
+.mm-tools,.mm-actions { display:flex; flex-wrap:wrap; align-items:end; gap:12px; }
+.mm-panel { display:grid; gap:14px; }
+.mm-panel p { margin:0; }
+.mm-field { display:grid; gap:5px; font-size:14px; min-width:0; }
+.mm-field input,.mm-field select,.mm-field textarea { width:100%; box-sizing:border-box; padding:8px 10px; font:inherit; color:inherit; background:var(--surface,#fff); border:1px solid var(--border,#b6bfca); border-radius:6px; }
+.mm-dialog { max-width:min(720px,94vw); width:100%; max-height:88vh; overflow:auto; border:0; border-radius:12px; padding:22px; color:var(--text,#202735); background:var(--surface,#fff); }
+.mm-dialog::backdrop { background:#15223880; }
+.mm-dialog h2 { margin:0 0 16px; }
+.mm-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(225px,100%),1fr)); gap:12px; }
+.mm-wide { grid-column:1/-1; }
+.mm-picker { max-height:240px; overflow:auto; border:1px solid #aeb9c6; padding:8px; border-radius:6px; }
+.mm-picker label { display:flex; align-items:baseline; gap:8px; padding:5px; }
+.mm-actions { justify-content:flex-end; margin-top:16px; }
+.mm-error { color:#b42737; }
+.mm-panel summary,.mm-dialog summary { cursor:pointer; }
+

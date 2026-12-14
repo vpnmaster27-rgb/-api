@@ -10,7 +10,9 @@ export async function rotateScheduledTasks(conn, dateKey, dispatchToday = false,
   const actualDue=task=>dispatchToday&&dateKey===taipeiDateKey(now)&&taipeiTimeIsPastDispatch(now)&&taskDispatchAt(task)>0&&taskDispatchAt(task)<=now;
   const people = await loadMechanicalPeople(conn);
   if (!people.length) return 0;
-  const schedule=await loadStaffSchedules(conn,dateKey);
+  // A morning task may be previewed for the previous day's 18:00 window.
+  const scheduleFrom=taipeiDateKey(Date.parse(`${dateKey}T00:00:00+08:00`)-86400000);
+  const schedule=await loadStaffSchedules(conn,scheduleFrom);
   const rows = await conn.query('SELECT id, payload FROM public.work_orders FOR UPDATE');
   const tasks = rows.flatMap(row => { try { return [JSON.parse(row.payload)]; } catch { return []; } });
   const states = new Map((await conn.query('SELECT task_key, state FROM public.task_rotation_states')).map(r => [r.task_key, r.state]));

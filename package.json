@@ -12,6 +12,7 @@
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
     "db:init": "node scripts/init-db.mjs",
+    "db:maintenance": "node scripts/init-maintenance.mjs",
     "user:add": "node scripts/add-user.mjs"
   },
   "dependencies": {

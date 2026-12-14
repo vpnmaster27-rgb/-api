@@ -12,6 +12,7 @@ import { sensorsRouter } from './routes/sensors.js';
 import { workTimingRouter } from './routes/workTiming.js';
 import { createSensorDemoRouter } from './routes/sensorDemo.js';
 import { healthCheck } from './db.js';
+import { createMaintenanceRouter } from './routes/maintenanceMaster.js';
 
 export function createApp() {
   const app = express();
@@ -53,6 +54,7 @@ export function createApp() {
   // 前端會以伺服器時間判斷每日 09:00 的同步，因此排在登入／註冊用的嚴格限流之前，
   // 但仍受上方 /api 的整體限流保護。
   app.use('/api', systemRouter);
+  app.use('/api/web/maintenance', createMaintenanceRouter());
   app.use('/api', usersRouter);
   app.use('/api', tasksRouter);
   app.use('/api', repairsRouter);

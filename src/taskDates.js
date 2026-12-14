@@ -53,8 +53,10 @@ export function taskDispatchAt(task) {
   if(!date)return null;
   const time=validDispatchTime(task.dispatchTime)?task.dispatchTime:DEFAULT_DISPATCH_TIME;
   const [hour,minute]=time.split(':').map(Number), requested=hour*60+minute;
-  const slot=DISPATCH_MINUTES.find(value=>value>=requested);
-  return Date.parse(`${date}T00:00:00+08:00`)+(slot??(1440+DISPATCH_MINUTES[0]))*60000;
+  // Each slot releases the following half-open window. Early-morning tasks
+  // belong to the previous evening's window, including month/year boundaries.
+  const slot=DISPATCH_MINUTES.findLast(value=>value<=requested);
+  return Date.parse(`${date}T00:00:00+08:00`)+(slot??(DISPATCH_MINUTES.at(-1)-1440))*60000;
 }
 
 // Only the scheduled minute may create actual assignments. Startup, syncing,

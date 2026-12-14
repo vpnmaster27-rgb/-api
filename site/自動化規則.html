@@ -26,10 +26,10 @@
   <link rel="stylesheet" href="./automation-integration.css?v=93">
 </head>
 <body>
-  <header class="top"><div class="title"><div class="title-mark">▦</div><div><h1 id="planTitle">116年度｜每日保養自動排程</h1><p id="planSubtitle">摩天大樓・116 年標準計畫｜依全年實際日期安排每日工作</p><p class="version-stamp">第 93 版｜補做保留、同工項不連續派工</p></div></div></header>
+  <header class="top"><div class="title"><div class="title-mark">▦</div><div><h1 id="planTitle">116年度｜每日保養自動排程</h1><p id="planSubtitle">摩天大樓・116 年標準計畫｜依全年實際日期安排每日工作</p><p class="version-stamp">依設備工時計算每日容量</p></div></div></header>
   <main class="wrap">
     <section class="panel" id="controlPanel">
-      <p class="sub">自動派發時段：每天 08:35、13:00、18:00（台灣時間）。各任務預設分派時間為 08:00，可在工單詳細資料修改；系統順延至下一派發時段，18:00 後順延至隔天 08:35。</p><div class="controls">
+      <p class="sub">自動派發時段：每天 08:35、13:00、18:00（台灣時間）。各任務預設分派時間為 08:00，可在工單詳細資料修改；08:35 派發 08:35～13:00 前的任務；13:00 派發 13:00～18:00 前的任務；18:00 派發當天 18:00～隔天 08:35 前的任務。設定 08:00 的任務會在前一天 18:00 派發。</p><div class="controls">
         <label class="field">可用保養人數<input id="staff" type="number" min="1" value="6"><span>目前預設：6 位機電工程師</span></label>
         <label class="field">每人每日可投入保養時間<input id="dailyHours" type="number" min="1" max="8" step="0.5" value="5"><span>目前測試預設：5 小時</span></label>
         <button id="replan" aria-live="polite">重新排程</button>
@@ -37,7 +37,7 @@
         <button id="viewPreviousPlan" class="year-reset" type="button" disabled>查看上一年度計畫</button>
         <label class="field">查詢項次<input id="itemNo" type="number" min="1" step="1" placeholder="例如 1"><span>依下方保養工項表的項次輸入</span></label>
         <button id="findItem">查詢安排日期</button>
-        <div class="hint"><b>計算方式：</b>一天容量＝可用人數 × 每人每日可投入時間。這是平常的容量目標，不是定期保養的刪除條件；放假或當週容量不足時，定期工項仍會派到下一個較空的工作日，並顯示為「超出目標」。只有所需人數大於現有人數時，才無法派出。</div>
+        <div class="hint">一天容量＝可用人數 × 每人每日可投入時間。設備保養分鐘加總後乘上任務人數計入當天容量。超過人數或工時上限的項目會列入未排工作。</div>
       </div>
       <section class="annual-generator" aria-label="建立年度草案">
         <div class="generator-heading"><b>建立年度草案</b><span>僅在已匯入官方行事曆時允許生成</span></div>
@@ -68,7 +68,7 @@
 
     <section class="panel">
       <h2>本版使用的工項與工時</h2>
-      <p class="sub">資料來自第 51 版工項主檔的已確認人數／每人作業時間。此頁顯示的是程式資料，不需開啟 Excel 才能使用。</p>
+      <p class="sub">在「大樓主檔」維護設備保養分鐘，在「例行任務總覽」查看工項與新增任務。</p>
       <div class="master"><table><thead><tr><th>項次</th><th>週期</th><th>保養工項</th><th>來源週計畫工項</th><th>需要人數</th><th>每人作業時間</th></tr></thead><tbody id="master"></tbody></table></div>
     </section>
     <div id="workOrderSync" class="history-preview" role="status" aria-live="polite">獨立開啟時僅顯示排程；嵌入派工平台後會同步工單。</div>
@@ -82,6 +82,7 @@
   </aside>
 
 <script src="./official-calendar-client.js"></script>
+<script src="./maintenance-master.js"></script>
 <script src="./data/maintenance-plan-115.js?v=115-1112"></script>
 <script>
   // 目前這份主計畫為民國 116 年；未來可由年度主檔或其他模組提供基準年度。
@@ -144,9 +145,22 @@
     {name:'無預警停水狀況處理流程演練', cycle:'年', people:4, hours:1, source:'無預警停水狀況處理流程演練'},
     {name:'無預警停、復電狀況處理流程演練', cycle:'年', people:4, hours:1, source:'無預警停、復電狀況處理流程演練'}
   ];
-  const lookup = Object.fromEntries(tasks.map(t=>[t.name,t]));
+  let hasCatalogChanges = false;
+  function useRoutines(rows) {
+    if(!Array.isArray(rows)||!rows.length)throw new Error('尚無例行任務主檔，請先初始化資料庫。');
+    const missing=rows.find(row=>!(row.minutes>0));
+    if(missing)throw new Error('請先補齊「'+missing.name+'」的設備保養時間，再重新排程。');
+    hasCatalogChanges=rows.some(row=>row.legacyMinutes!==row.minutes);
+    tasks.splice(0,tasks.length,...rows.map(row=>({
+      name:row.name,cycle:row.cycle,people:row.people,hours:row.minutes/60,source:row.source,
+      facilityId:row.facilityId,facilityName:row.facilityName,
+      routineAssetIds:row.legacyMinutes==null?row.assetIds:undefined,
+    })));
+  }
+  const htmlText=value=>String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const cycleRank={日:1,週:2,月:3,季:4,半年:5,年:6};
-  const orderedTasks=()=>tasks.slice().sort((a,b)=>(cycleRank[a.cycle]-cycleRank[b.cycle])||a.name.localeCompare(b.name,'zh-Hant'));
+  let archiveItems=null;
+  const orderedTasks=()=>(archiveItems||tasks).slice().sort((a,b)=>(cycleRank[a.cycle]-cycleRank[b.cycle])||a.name.localeCompare(b.name,'zh-Hant'));
   let latestPlan=null;
   function buildYearCalendar(targetYear){
     year=targetYear;
@@ -186,18 +200,24 @@
     const cap=staff*maxPerPerson, days={}, unassigned=[], overTarget=[], deferred=[];
     fullYearDates().forEach(key=>{const date=dateFromIso(key);if(isWorkday(date))days[key]={date:key,tasks:[],load:0};});
     // 日保養固定存在每個工作日，先放入以免其他定期工項錯估當日負載。
-    Object.values(days).forEach(day=>tasks.filter(task=>task.cycle==='日').forEach(task=>{day.tasks.push({task,tag:'daily'});day.load+=task.people*task.hours;}));
+    Object.values(days).forEach(day=>tasks.filter(task=>task.cycle==='日').forEach(task=>{
+      if(task.people>staff||task.hours>maxPerPerson||day.load+task.people*task.hours>cap+0.000001){
+        unassigned.push({task,window:{label:day.date},why:'當日人數或可用工時不足'});return;
+      }
+      day.tasks.push({task,tag:'daily'});day.load+=task.people*task.hours;
+    }));
     function place(task,window){
       if(task.people>staff){unassigned.push({task,window,why:`需要 ${task.people} 人；目前設定只有 ${staff} 人`});return;}
       const required=task.people*task.hours,dueDays=Object.values(days).filter(day=>day.date>=window.start&&day.date<=window.end).sort((a,b)=>a.load-b.load||a.date.localeCompare(b.date));
-      const fallback=Object.values(days).filter(day=>day.date>window.end).sort((a,b)=>a.date.localeCompare(b.date))[0];
+      const fits=day=>task.hours<=maxPerPerson && day.load+required<=cap+0.000001 && !day.tasks.some(entry=>entry.task===task);
+      const fallback=dueDays.length?null:Object.values(days).find(day=>day.date>window.end&&fits(day));
       // 前一週整週休假時，補做會落到本週。保留補做，同時把本週同工項排到後段，避免連續兩天。
       const carriedDates=Object.values(days).filter(day=>day.date>=window.start&&day.date<=window.end&&day.tasks.some(entry=>entry.task===task&&entry.deferred)).map(day=>day.date).sort();
       const afterCarry=carriedDates.length?dueDays.filter(day=>day.date>carriedDates.at(-1)).sort((a,b)=>a.date.localeCompare(b.date)):[];
-      const normalChoice=dueDays.find(day=>day.load+required<=cap+0.0001)||dueDays[0];
-      const separatedChoice=afterCarry.filter(day=>day.load+required<=cap+0.0001).at(-1)||afterCarry.at(-1);
+      const normalChoice=dueDays.find(fits);
+      const separatedChoice=afterCarry.filter(fits).at(-1);
       const chosen=separatedChoice||normalChoice||fallback;
-      if(!chosen){unassigned.push({task,window,why:'本年度已無可安排的工作日'});return;}
+      if(!chosen){unassigned.push({task,window,why:'找不到符合人數與工時上限的工作日'});return;}
       const isDeferred=chosen.date>window.end,overLimit=task.hours>maxPerPerson||chosen.load+required>cap+0.0001;
       chosen.tasks.push({task,tag:'periodic',overtime:overLimit,deferred:isDeferred,cycleStart:window.start,cycleEnd:window.end,deferredFrom:isDeferred?window.label:''});chosen.load+=required;
       if(overLimit)overTarget.push({task,window,day:chosen.date});if(isDeferred)deferred.push({task,window,day:chosen.date});
@@ -205,9 +225,9 @@
     orderedTasks().filter(task=>task.cycle!=='日').forEach(task=>cycleWindows(task.cycle).forEach(window=>place(task,window)));
     return {staff,maxPerPerson,cap,days,unassigned,overTarget,deferred};
   }
-  function taskLine(entry){const t=entry.task; const cls=entry.tag==='daily'?'task daily':'task'; return `<div class="${cls}"><i class="point"></i><span class="text">${t.name}</span><span class="meta">${detail(t)}</span></div>`}
+  function taskLine(entry){const t=entry.task; const cls=entry.tag==='daily'?'task daily':'task'; return `<div class="${cls}"><i class="point"></i><span class="text">${htmlText(t.name)}</span><span class="meta">${detail(t)}</span></div>`}
   let visibleMonth=0;
-  function calendarTaskLine(entry){const t=entry.task,classes=['calendar-task'];if(entry.tag==='daily')classes.push('daily');if(entry.overtime)classes.push('overtime');if(entry.deferred)classes.push('deferred');return `<div class="${classes.join(' ')}">${t.name}<small>${detail(t)}${entry.deferred?`・補做（原 ${entry.deferredFrom}）`:''}${entry.overtime?'・超出目標':''}</small></div>`}
+  function calendarTaskLine(entry){const t=entry.task,classes=['calendar-task'];if(entry.tag==='daily')classes.push('daily');if(entry.overtime)classes.push('overtime');if(entry.deferred)classes.push('deferred');return `<div class="${classes.join(' ')}">${htmlText(t.name)}<small>${detail(t)}${entry.deferred?`・補做（原 ${entry.deferredFrom}）`:''}${entry.overtime?'・超出目標':''}</small></div>`}
   function renderMonthlyCalendar(result){
     const {days,cap,staff,maxPerPerson}=result,mount=document.querySelector('#calendar'),first=new Date(year,visibleMonth,1),monthLength=new Date(year,visibleMonth+1,0).getDate(),startDay=first.getDay(),cells=[];
     for(let i=0;i<startDay;i++)cells.push('<div class="calendar-day blank" aria-hidden="true"></div>');
@@ -228,7 +248,7 @@
     const {days,cap,staff,maxPerPerson}=result,mount=document.querySelector('#dotMatrix'),dateKeys=Object.keys(days).filter(key=>dateFromIso(key).getMonth()===visibleMonth).sort(),rows=orderedTasks();
     const columns=`<colgroup><col class="item-no"><col class="cycle-col"><col class="item-col">${dateKeys.map(()=>'<col class="date-col">').join('')}</colgroup>`;
     const header=dateKeys.map(key=>{const date=dateFromIso(key);return `<th>${date.getMonth()+1}/${date.getDate()}<br><small>週${weekday[date.getDay()]}</small></th>`}).join('');
-    const body=rows.map((task,index)=>{const hasDot=dateKeys.some(key=>days[key].tasks.some(entry=>entry.task===task));const cells=dateKeys.map(key=>{const entry=days[key].tasks.find(item=>item.task===task);if(!entry)return '<td class="dot-cell"></td>';const daily=entry.tag==='daily'?' daily-dot':'';return `<td id="dot-cell-${index+1}-${key}" class="dot-cell" title="${task.name}：${detail(task)}"><span class="big-dot${daily}">●</span></td>`}).join('');return `<tr class="${hasDot?'':'no-dot'}"><td>${index+1}</td><td><span class="cycle cycle-${task.cycle}">${task.cycle}</span></td><td class="item-label ${hasDot?'':'not-scheduled'}">${task.name}<br><small>${detail(task)}</small></td>${cells}</tr>`;}).join('');
+    const body=rows.map((task,index)=>{const hasDot=dateKeys.some(key=>days[key].tasks.some(entry=>entry.task===task));const cells=dateKeys.map(key=>{const entry=days[key].tasks.find(item=>item.task===task);if(!entry)return '<td class="dot-cell"></td>';const daily=entry.tag==='daily'?' daily-dot':'';return `<td id="dot-cell-${index+1}-${key}" class="dot-cell" title="${htmlText(task.name)}：${detail(task)}"><span class="big-dot${daily}">●</span></td>`}).join('');return `<tr class="${hasDot?'':'no-dot'}"><td>${index+1}</td><td><span class="cycle cycle-${task.cycle}">${task.cycle}</span></td><td class="item-label ${hasDot?'':'not-scheduled'}">${htmlText(task.name)}<br><small>${detail(task)}</small></td>${cells}</tr>`;}).join('');
     const averageHours=dateKeys.map(key=>`<td>${f(days[key].load/staff)} 小時</td>`).join(''),targetStatus=dateKeys.map(key=>{const over=days[key].load/staff>maxPerPerson;return `<td class="${over?'over-target':''}">${over?'超過上限':'可負荷'}</td>`}).join('');
     const prevDisabled=visibleMonth===0?' disabled':'',nextDisabled=visibleMonth===11?' disabled':'',monthOptions=Array.from({length:12},(_,month)=>`<option value="${month}"${month===visibleMonth?' selected':''}>${month+1} 月</option>`).join('');
     mount.innerHTML=`<header class="matrix-toolbar"><div><select id="matrixMonthSelect" class="calendar-title-select" aria-label="選擇點點圖月份">${monthOptions}</select><p>點與上方行事曆為同一筆排程資料</p></div><div class="calendar-arrows"><button id="matrixPrev" type="button" aria-label="查看點點圖前一個月"${prevDisabled}>‹</button><button id="matrixNext" type="button" aria-label="查看點點圖下一個月"${nextDisabled}>›</button></div></header><div class="matrix-scroll"><table class="dot-matrix" style="width:${322+dateKeys.length*52}px">${columns}<thead><tr><th>項次</th><th>週期</th><th>保養工項</th>${header}</tr></thead><tbody>${body}</tbody><tfoot><tr><th colspan="3">平均每位人員預估工時</th>${averageHours}</tr><tr><th colspan="3">是否超過每人每日上限</th>${targetStatus}</tr></tfoot></table></div>`;
@@ -240,12 +260,12 @@
   function render(result){
     const {staff,maxPerPerson,cap,days,unassigned,overTarget,deferred}=result;
     const scheduled=Object.values(days).reduce((sum,d)=>sum+d.tasks.length,0);
-    document.querySelector('#stats').innerHTML=`<div class="stat green">已排工作<strong>${scheduled} 項</strong></div><div class="stat">每人每日上限<strong>${f(maxPerPerson)} 小時</strong></div><div class="stat">可用保養人數<strong>${staff} 人</strong></div><div class="stat">超出目標仍派<strong>${overTarget.length} 項</strong></div><div class="stat">假日後順延<strong>${deferred.length} 項</strong></div><div class="stat red">未排工作<strong>${unassigned.length} 項</strong></div>`;
+    document.querySelector('#stats').innerHTML=`<div class="stat green">已排工作<strong>${scheduled} 項</strong></div><div class="stat">每人每日上限<strong>${f(maxPerPerson)} 小時</strong></div><div class="stat">可用保養人數<strong>${staff} 人</strong></div><div class="stat">每日可用總人時<strong>${f(staff*maxPerPerson)} 人時</strong></div><div class="stat">假日後順延<strong>${deferred.length} 項</strong></div><div class="stat red">未排工作<strong>${unassigned.length} 項</strong></div>`;
     const box=document.querySelector('#unassigned');
     if(!unassigned.length){box.classList.add('hidden');box.innerHTML='';}
-    else{box.classList.remove('hidden');box.innerHTML=`<h3>未排工作（不硬塞到其他日期）</h3><ul>${unassigned.map(x=>`<li><b>${x.window.label}：</b>${x.task.name}（${detail(x.task)}）－${x.why}</li>`).join('')}</ul>`;}
+    else{box.classList.remove('hidden');box.innerHTML=`<h3>未排工作（不硬塞到其他日期）</h3><ul>${unassigned.map(x=>`<li><b>${x.window.label}：</b>${htmlText(x.task.name)}（${detail(x.task)}）－${x.why}</li>`).join('')}</ul>`;}
     renderMonthViews(result);
-    document.querySelector('#master').innerHTML=orderedTasks().map((t,index)=>`<tr><td>${index+1}</td><td class="cycle cycle-${t.cycle}">${t.cycle}</td><td>${t.name}</td><td>${t.source}</td><td>${t.people} 人</td><td>${f(t.hours)} 小時</td></tr>`).join('');
+    document.querySelector('#master').innerHTML=orderedTasks().map((t,index)=>`<tr><td>${index+1}</td><td class="cycle cycle-${t.cycle}">${t.cycle}</td><td>${htmlText(t.name)}</td><td>${htmlText(t.source)}</td><td>${t.people} 人</td><td>${f(t.hours)} 小時</td></tr>`).join('');
   }
   let itemJumpMinimized=localStorage.getItem('maintenance.itemJumpMinimized')==='1';
   function hideItemJumpNavigator(){document.querySelector('#itemJumpNavigator').classList.remove('show');document.querySelector('#itemJumpRestore').classList.remove('show','arriving');}
@@ -340,12 +360,12 @@
     if(!task){hideItemJumpNavigator();box.classList.add('error');box.innerHTML='請輸入點點圖中存在的項次（1～'+orderedTasks().length+'）。';return;}
     const dates=[];
     Object.entries(latestPlan.days).forEach(([date,day])=>day.tasks.filter(entry=>entry.task===task).forEach(entry=>dates.push({date,entry})));
-    if(!dates.length){hideItemJumpNavigator();box.classList.add('error');box.innerHTML=`<b>項次 ${itemNo}｜${task.cycle}｜${task.name}</b><br>全年目前沒有安排日期。`;return;}
+    if(!dates.length){hideItemJumpNavigator();box.classList.add('error');box.innerHTML=`<b>項次 ${itemNo}｜${task.cycle}｜${htmlText(task.name)}</b><br>全年目前沒有安排日期。`;return;}
     const monthly=new Map();
     dates.forEach(({date,entry})=>{const d=dateFromIso(date),month=d.getMonth()+1,label=`${d.getDate()}日${entry.deferred?'（順延）':''}${entry.overtime?'（超出目標）':''}`;if(!monthly.has(month))monthly.set(month,[]);monthly.get(month).push(label);});
     const dateText=[...monthly.entries()].map(([month,days])=>`${month}月：${days.join('、')}`).join('；　');
     showItemJumpNavigator(task,itemNo,dates);
-    box.classList.remove('error');box.innerHTML=`<b>項次 ${itemNo}｜${task.cycle}｜${task.name}</b><br>全年共安排 ${dates.length} 次：${dateText}<br><span class="sub">右下浮動工具會依日期順序逐筆跳轉；工具本身可拖曳，捲動網頁時不會消失。</span>`;
+    box.classList.remove('error');box.innerHTML=`<b>項次 ${itemNo}｜${task.cycle}｜${htmlText(task.name)}</b><br>全年共安排 ${dates.length} 次：${dateText}<br><span class="sub">右下浮動工具會依日期順序逐筆跳轉；工具本身可拖曳，捲動網頁時不會消失。</span>`;
   }
   let activeHistoryRange=null;
   let activeLoadedArchive=null;
@@ -358,12 +378,18 @@
   function savePlanArchive(){try{localStorage.setItem(archiveStorageKey,JSON.stringify(annualPlanArchive));}catch(e){/* 示範版儲存失敗時，仍保留目前畫面中的計畫 */}}
   function copyPlan(plan){return JSON.parse(JSON.stringify(plan));}
   function saveCurrentPlanToArchive(status,historyLabel=''){
-    annualPlanArchive[String(year)]={year,status,historyLabel,plan:copyPlan(latestPlan)};
+    annualPlanArchive[String(year)]={year,status,historyLabel,items:copyPlan(tasks),plan:copyPlan(latestPlan)};
     savePlanArchive();
   }
   function restorePlan(snapshot){
     const plan=copyPlan(snapshot.plan);
-    Object.values(plan.days||{}).forEach(day=>(day.tasks||[]).forEach(entry=>{if(entry.task?.name&&lookup[entry.task.name])entry.task=lookup[entry.task.name];}));
+    const byName=new Map((snapshot.items||[]).map(task=>[task.name,task]));
+    for(const entry of [...Object.values(plan.days||{}).flatMap(day=>day.tasks||[]),...(plan.unassigned||[])]){
+      if(!entry.task)continue;
+      if(!byName.has(entry.task.name))byName.set(entry.task.name,entry.task);
+      entry.task=byName.get(entry.task.name);
+    }
+    archiveItems=[...byName.values()];
     return plan;
   }
   function rocYear(targetYear){return targetYear-1911;}
@@ -418,7 +444,7 @@
     if(!calendarDataReady||!hasOfficialCalendar(year)){
       document.querySelector('#workOrderSync').textContent='官方日曆尚未載入完成，暫不重新排程。';return;
     }
-    latestPlan=arrange();render(latestPlan);
+    archiveItems=null;latestPlan=arrange();render(latestPlan);
     const panel=document.querySelector('#controlPanel');panel.classList.remove('flash');void panel.offsetWidth;panel.classList.add('flash');
     if(document.querySelector('#itemNo').value)findItem();
     publishAutomationPlan(reason);
@@ -494,6 +520,9 @@
   }
   function publishAutomationPlan(reason){
     if(window.parent===window||activeLoadedArchive||!calendarDataReady)return;
+    if(reason==='load'&&(hasCatalogChanges||latestPlan.unassigned.length)){
+      document.querySelector('#workOrderSync').textContent='已載入排程預覽。請確認安排與未排工作，再按「重新排程」套用。';return;
+    }
     window.parent.postMessage({source:'maintenance-automation',year,reason,
       days:Object.values(latestPlan.days),holidays:[...holidays],
       items:tasks.map(task=>({...task}))},location.origin==='null'?'*':location.origin);
@@ -505,6 +534,8 @@
     const message=event.data||{};
     if(message.source==='maintenance-automation-config'){
       if(Number.isInteger(message.staffCount)&&message.staffCount>0){
+        try { useRoutines(message.routines); }
+        catch(error){document.querySelector('#workOrderSync').textContent=error.message;return;}
         activateOfficialCalendars(message.calendars||[]);
         document.querySelector('#staff').value=message.staffCount;
         refreshPlan('load');
@@ -518,7 +549,9 @@
     }
   });
   if(window.parent!==window)window.parent.postMessage({source:'maintenance-automation-ready'},location.origin==='null'?'*':location.origin);
-  else window.DispatchCalendar.load().then(calendars=>{
+  else Promise.all([window.DispatchCalendar.load(),window.MaintenanceMaster.loadRoutines(
+    window.DISPATCH_API_BASE || "https://dispatch-api-nrv9.onrender.com")]).then(([calendars,routines])=>{
+    useRoutines(routines);
     activateOfficialCalendars(calendars);
     if(calendarDataReady)refreshPlan('load');
   }).catch(error=>{

@@ -16,6 +16,8 @@ try {
   await withDb((conn) => conn.query(attendanceSchema));
   const assetSchema = await fs.readFile(new URL('../sql/asset-master.sql', import.meta.url), 'utf8');
   await withDb((conn) => conn.query(assetSchema));
+  const maintenanceSchema = await fs.readFile(new URL('../sql/maintenance-master.sql', import.meta.url), 'utf8');
+  await withDb(conn => conn.query(maintenanceSchema));
   const scheduleSchema = await fs.readFile(new URL('../sql/staff-schedules.sql', import.meta.url), 'utf8');
   await withDb((conn) => conn.query(scheduleSchema));
   const accountSchema = await fs.readFile(new URL('../sql/account-permissions.sql', import.meta.url), 'utf8');

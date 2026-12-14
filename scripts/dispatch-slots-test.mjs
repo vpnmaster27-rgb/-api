@@ -5,10 +5,12 @@ import vm from 'node:vm';
 import {taskDispatchAt,nextDailyDispatchAt,taipeiDateKey,taipeiTimeIsPastDispatch,validDispatchTime,DEFAULT_DISPATCH_TIME} from '../src/taskDates.js';
 const at=(time,date='2026-12-11')=>Date.parse(`${date}T${time}:00+08:00`);
 
-test('requested time rounds up to exactly one of the three slots, including overnight',()=>{
-  for(const [input,slot,day] of [['00:00','08:35'],['08:00','08:35'],['08:35','08:35'],['08:36','13:00'],['11:44','13:00'],['13:00','13:00'],['13:01','18:00'],['18:00','18:00'],['18:01','08:35','2026-12-12'],['23:59','08:35','2026-12-12']])
+test('each slot releases its following window; boundaries belong to the new slot',()=>{
+  for(const [input,slot,day] of [['00:00','18:00','2026-12-10'],['08:00','18:00','2026-12-10'],['08:34','18:00','2026-12-10'],['08:35','08:35'],['08:36','08:35'],['11:44','08:35'],['12:59','08:35'],['13:00','13:00'],['13:01','13:00'],['17:59','13:00'],['18:00','18:00'],['18:01','18:00'],['23:59','18:00']])
     assert.equal(taskDispatchAt({startAt:'2026-12-11',dispatchTime:input}),at(slot,day));
-  assert.equal(taskDispatchAt({startAt:'2026-12-11'}),at('08:35'));
+  assert.equal(taskDispatchAt({startAt:'2026-12-11'}),at('18:00','2026-12-10'));
+  assert.equal(taskDispatchAt({startAt:'2027-01-01',dispatchTime:'08:00'}),at('18:00','2026-12-31'));
+  assert.equal(taskDispatchAt({startAt:'2027-03-01',dispatchTime:'00:00'}),at('18:00','2027-02-28'));
   for(const invalid of ['',null,'8:00','24:00','08:60',800])assert.equal(validDispatchTime(invalid),false);
 });
 test('restart between slots waits for the next slot, including month and year boundaries',()=>{
@@ -20,7 +22,9 @@ test('restart between slots waits for the next slot, including month and year bo
   for(const time of ['08:35','13:00','18:00'])assert.equal(taipeiTimeIsPastDispatch(at(time)),true);
 });
 function dispatchFixture(){
-  const tasks=new Map(['08:00','11:44','18:01'].map((dispatchTime,i)=>[String(i),{id:String(i),startAt:'2026-12-11',dispatchTime}]));
+  const tasks=new Map(['11:44','13:00','18:01'].map((dispatchTime,i)=>[String(i),{id:String(i),startAt:'2026-12-11',dispatchTime}]));
+  tasks.set('next-morning',{id:'next-morning',startAt:'2026-12-12',dispatchTime:'08:34'});
+  tasks.set('next-slot',{id:'next-slot',startAt:'2026-12-12',dispatchTime:'08:35'});
   const calls=[];
   const source=fs.readFileSync(new URL('../src/dailyTaskDispatch.js',import.meta.url),'utf8').replace(/^import .*;\r?\n/gm,'').replaceAll('export ','')+'\nglobalThis.dispatch=dispatchTasksForDate;globalThis.start=startDailyTaskDispatch;';
   const conn={query:async(sql,args)=>{
@@ -32,16 +36,20 @@ function dispatchFixture(){
     taskDispatchAt,taipeiDateKey,taipeiTimeIsPastDispatch,nextDailyDispatchAt,DEFAULT_DISPATCH_TIME,Date,JSON,String});
   vm.runInContext(source,context);return {tasks,calls,context};
 }
-test('sync or restart outside a slot cannot dispatch; slots release only due tasks once and carry late jobs to tomorrow',async()=>{
+test('fixed slots release their windows once, including the next morning, and missed jobs catch up at a fixed slot',async()=>{
   const {tasks,calls,context}=dispatchFixture();
   assert.equal(await context.dispatch('2026-12-11',at('09:02')),0);assert.deepEqual(calls,[]);
   assert.equal(await context.dispatch('2026-12-11',at('08:35')),1);
   assert.equal(tasks.get('0').mobileDispatchDate,'2026-12-11');assert.equal(tasks.get('1').mobileDispatchDate,undefined);
   assert.equal(await context.dispatch('2026-12-11',at('08:35')),0);
   assert.equal(await context.dispatch('2026-12-11',at('13:00')),1);
+  assert.equal(await context.dispatch('2026-12-11',at('18:00')),2);
+  assert.equal(tasks.get('2').mobileDispatchDate,'2026-12-11');
+  assert.equal(tasks.get('next-morning').mobileDispatchDate,'2026-12-11');
+  assert.equal(tasks.get('next-slot').mobileDispatchDate,undefined);
   assert.equal(await context.dispatch('2026-12-11',at('18:00')),0);
   assert.equal(await context.dispatch('2026-12-12',at('08:35','2026-12-12')),1);
-  assert.equal(tasks.get('2').mobileDispatchDate,'2026-12-12');assert.equal(tasks.size,3);
+  assert.equal(tasks.get('next-slot').mobileDispatchDate,'2026-12-12');assert.equal(tasks.size,5);
 });
 
 test('old Apps preserve configured time; invalid times fail and dispatched tasks cannot be rescheduled',async()=>{

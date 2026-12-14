@@ -11,7 +11,7 @@ const choose = (state, staff=people, daily=new Map()) => chooseRotation(state,st
 test('later-slot previews never consume turns; overdue pending dispatch checks the actual day shift and is idempotent',async()=>{
   const db=fakeDatabase(),date='2030-01-01';
   const template={title:'water',propertyId:'p7',automationRuleId:'maintenance-45-items',hours:1,status:'pending'};
-  db.tasks.set('later',{...template,id:'later',startAt:date,dispatchTime:'11:44'});
+  db.tasks.set('later',{...template,id:'later',startAt:date,dispatchTime:'13:01'});
   await rotateScheduledTasks(db,date,true);
   assert.equal(db.logs.size,0);assert.equal(db.tasks.get('later').autoAssignment.preview,true);
   await rotateScheduledTasks(db,date,true,undefined,{now:Date.parse(`${date}T13:00:00+08:00`)});
@@ -23,6 +23,23 @@ test('later-slot previews never consume turns; overdue pending dispatch checks t
   assert.equal(db.logs.get('overnight').date,'2030-01-02');
   await rotateScheduledTasks(db,'2030-01-02',true);
   assert.equal(db.logs.size,2);
+});
+
+test('18:00 dispatch includes next morning but excludes its 08:35 boundary and never consumes a second turn',async()=>{
+  const db=fakeDatabase(),date='2030-01-01';
+  const template={title:'water',propertyId:'p7',automationRuleId:'maintenance-45-items',hours:1,status:'pending'};
+  db.scheduleDays.set(date,'shift');db.shifts=[{date,account:2,is_working:true,shift_code:'N1'}];
+  db.tasks.set('morning',{...template,id:'morning',startAt:'2030-01-02',dispatchTime:'08:34'});
+  db.tasks.set('boundary',{...template,id:'boundary',startAt:'2030-01-02',dispatchTime:'08:35'});
+  const now=Date.parse(`${date}T18:00:00+08:00`);
+  assert.equal(await rotateScheduledTasks(db,date,true,undefined,{now}),1);
+  assert.equal(db.tasks.get('morning').assignedAccount,2);
+  assert.equal(db.tasks.get('morning').mobileDispatchDate,date);
+  assert.equal(db.tasks.get('morning').startAt,'2030-01-02');
+  assert.equal(db.tasks.get('boundary').mobileDispatchDate,undefined);
+  assert.equal(db.logs.size,1);
+  assert.equal(await rotateScheduledTasks(db,date,true,undefined,{now}),0);
+  assert.equal(db.logs.size,1);
 });
 
 test('same task must exhaust A B C D before repeating; each task has independent rounds', () => {
@@ -84,7 +101,7 @@ test('only scheduled-but-absent actual recipient goes to supervisor; all-off pla
   const db=fakeDatabase();db.people[3].is_present=false;
   db.scheduleDays.set('2030-01-01','file');db.scheduleDays.set('2030-01-02','file');
   db.shifts=[{date:'2030-01-01',account:4,is_working:true,shift_code:'D1'}];
-  const template={title:'water',propertyId:'p7',automationRuleId:'maintenance-45-items',hours:1,status:'pending'};
+  const template={title:'water',propertyId:'p7',automationRuleId:'maintenance-45-items',hours:1,status:'pending',dispatchTime:'08:35'};
   const key=rotationKey(template);db.states.set(key,{round:1,members:['1','2','3','4'],used:['1','2','3']});
   db.tasks.set('absent',{...template,id:'absent',startAt:'2030-01-01'});
   db.tasks.set('all-off',{...template,id:'all-off',startAt:'2030-01-02',assignedAccount:2});
@@ -102,7 +119,7 @@ test('only scheduled-but-absent actual recipient goes to supervisor; all-off pla
 test('schedule import preview scope leaves uncovered dates and manual/active tasks unchanged',async()=>{
   const db=fakeDatabase();db.scheduleDays.set('2030-01-01','file');
   db.shifts=[{date:'2030-01-01',account:2,is_working:true,shift_code:'D1'}];
-  const template={title:'water',propertyId:'p7',automationRuleId:'maintenance-45-items',status:'pending',hours:1};
+  const template={title:'water',propertyId:'p7',automationRuleId:'maintenance-45-items',status:'pending',hours:1,dispatchTime:'08:35'};
   db.tasks.set('scheduled',{...template,id:'scheduled',startAt:'2030-01-01'});
   db.tasks.set('manual',{...template,id:'manual',startAt:'2030-01-01',assignedBy:'manager',assignedTo:'A'});
   db.tasks.set('active',{...template,id:'active',startAt:'2030-01-01',mobileStatus:'waiting_upload',assignedTo:'A'});

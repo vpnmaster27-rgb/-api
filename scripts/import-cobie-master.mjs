@@ -27,6 +27,7 @@ try{
       const before=(await conn.query('SELECT id,payload FROM public.work_orders FOR UPDATE')).map(r=>JSON.parse(r.payload));
       const oldStates=new Map(before.map(t=>[t.id,taskState(t)]));
       await conn.query("INSERT INTO public.asset_facilities(id,external_code,name) VALUES('p7','L126','摩天大樓') ON CONFLICT(id) DO UPDATE SET external_code=EXCLUDED.external_code,name=EXCLUDED.name");
+      await conn.query(fs.readFileSync(new URL('../sql/maintenance-master.sql',import.meta.url),'utf8'));
       const [batch]=await conn.query(`INSERT INTO public.asset_imports(facility_id,source_file,source_sha256) VALUES('p7',$1,$2)
         ON CONFLICT(facility_id,source_sha256) DO UPDATE SET source_file=EXCLUDED.source_file RETURNING id`,[source.sourceFile,source.sha256]);
       const floors=new Map(),spaces=new Map(),categories=new Map(),models=new Map();

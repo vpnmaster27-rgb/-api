@@ -19,9 +19,9 @@ function floorOrder(asset) {
 export function decorateAssetTask(task,catalog) {
   const facility=task.propertyId;
   const direct=catalog.explicit.filter(link=>link.work_order_id===String(task.id));
-  const rule=catalog.rules.find(r=>r.facility_id===facility&&r.task_title===task.title);
-  const ids=new Set(direct.map(link=>link.asset_id));
-  const selection=catalog.assets.filter(a=>a.facility_id===facility&&(direct.length?ids.has(a.id):rule&&a.category_id===rule.category_id))
+  const rule=!Array.isArray(task.routineAssetIds)&&catalog.rules.find(r=>r.facility_id===facility&&r.task_title===task.title);
+  const ids=new Set(task.routineAssetIds || direct.map(link=>link.asset_id));
+  const selection=catalog.assets.filter(a=>a.facility_id===facility&&(ids.size?ids.has(a.id):rule&&a.category_id===rule.category_id))
     .sort((a,b)=>a.name.localeCompare(b.name,'zh-Hant',{numeric:true})||floorOrder(a)-floorOrder(b));
   if(!selection.length)return task;
   const floors=[...new Set(selection.slice().sort((a,b)=>floorOrder(a)-floorOrder(b)).map(a=>a.floor))];
@@ -36,7 +36,7 @@ export function decorateAssetTask(task,catalog) {
     return details.join('\n');
   });
   return {...task,assetIds:selection.map(a=>a.id),floorNames:floors,locationDisplay:floors.join('、'),unit:floors.join('、'),
-    assetMatchSource:direct.length?'explicit':'rule',
+    assetMatchSource:ids.size?'explicit':'rule',
     equipment:selection.map(a=>({id:a.id,name:a.name,floor:a.floor,category:a.category,manufacturer:a.manufacturer,modelNumber:a.model_number,tagNumber:a.tag_number,description:a.description,propertyMemo:a.property_memo})),
     description:`${base}\n\n${COBIE_SECTION}\n作業樓層：${floors.join('、')}\n設備數量：${selection.length} 台\n\n${lines.join('\n\n')}`.trim()};
 }
@@ -48,9 +48,18 @@ export async function hydrateAssetTasks(conn,tasks,catalog) {
 
 // Called only after work order insertion, so the FK is always valid.
 export async function persistTaskAssets(conn,task,catalog) {
+  if(Array.isArray(task.routineAssetIds)&&!task.routineAssetIds.length) {
+    await conn.query('DELETE FROM public.work_order_assets WHERE work_order_id=$1',[String(task.id)]);
+    return task;
+  }
   const data=catalog||await loadAssetCatalog(conn);
   const decorated=decorateAssetTask(task,data);
   if(decorated===task)return task;
+  if(task.routineAssetIds?.length) {
+    await conn.query('DELETE FROM public.work_order_assets WHERE work_order_id=$1 AND NOT (asset_id=ANY($2::uuid[]))',[String(task.id),decorated.assetIds]);
+    await conn.query(`INSERT INTO public.work_order_assets(work_order_id,asset_id,match_source)
+      SELECT $1,unnest($2::uuid[]),'explicit' ON CONFLICT(work_order_id,asset_id) DO UPDATE SET match_source='explicit'`,[String(task.id),decorated.assetIds]);
+  }
   if(decorated.assetMatchSource==='rule') {
     await conn.query("DELETE FROM public.work_order_assets WHERE work_order_id=$1 AND match_source='rule'",[String(task.id)]);
     await conn.query(`INSERT INTO public.work_order_assets(work_order_id,asset_id,match_source)
