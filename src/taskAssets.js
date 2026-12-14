@@ -1,14 +1,30 @@
 import {readCache} from './readCache.js';
 export const COBIE_SECTION='【COBie設備與樓層】';
 
-export async function loadAssetCatalog(conn) {
+async function loadEquipment(conn) {
   const assets=await conn.query(`SELECT a.id,a.facility_id,a.name,a.manufacturer,a.model_number,a.tag_number,a.description,a.property_memo,
     c.id AS category_id,c.name AS category,f.name AS floor,f.level_order,f.category AS floor_category
     FROM public.assets a JOIN public.asset_categories c ON c.id=a.category_id
     JOIN public.asset_spaces s ON s.id=a.space_id JOIN public.asset_floors f ON f.id=s.floor_id WHERE a.active=true`);
   const rules=await conn.query('SELECT facility_id,task_title,category_id FROM public.maintenance_asset_rules WHERE enabled=true');
-  const explicit=await conn.query("SELECT work_order_id,asset_id FROM public.work_order_assets WHERE match_source='explicit'");
-  return {assets,rules,explicit};
+  return {assets,rules};
+}
+
+function loadLinks(conn) {
+  return conn.query("SELECT work_order_id,asset_id FROM public.work_order_assets WHERE match_source='explicit'");
+}
+
+// Updating work-order links must not reload every COBie asset.
+export async function loadAssetCatalog(conn) {
+  const equipment=await loadEquipment(conn);
+  return {...equipment,explicit:await loadLinks(conn)};
+}
+
+export async function readAssetCatalog(conn) {
+  const equipment=await readCache.value(conn,'equipment',
+    ['assets','asset_categories','asset_spaces','asset_floors','maintenance_asset_rules'],()=>loadEquipment(conn));
+  const explicit=await readCache.value(conn,'asset-links',['work_order_assets'],()=>loadLinks(conn));
+  return {...equipment,explicit};
 }
 
 function floorOrder(asset) {
@@ -42,7 +58,7 @@ export function decorateAssetTask(task,catalog) {
 }
 
 export async function hydrateAssetTasks(conn,tasks,catalog) {
-  const data=catalog||await readCache.value(conn,'asset-catalog',['assets','asset_categories','asset_spaces','asset_floors','maintenance_asset_rules','work_order_assets'],()=>loadAssetCatalog(conn));
+  const data=catalog||await readAssetCatalog(conn);
   return tasks.map(task=>decorateAssetTask(task,data));
 }
 

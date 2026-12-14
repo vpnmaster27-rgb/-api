@@ -1,3 +1,4 @@
+import {createReadCache} from '../src/readCache.js';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
@@ -38,7 +39,7 @@ assert.equal(missing.receivedAt,null);assert.equal(missing.durationMs,null,'miss
 const otherEquipment=summarizeBeaconReports([...tasks,{...tasks[0],equipmentId:'DEMO-02'}]);assert.equal(otherEquipment.length,4);
 
 // Exercise the real reports route with a read-only in-memory transport, never the live DB.
-const conn={async query(sql){
+const fixtures=sql=>{
   if(sql.includes('FROM public.users'))return [];
   if(sql.includes('FROM public.work_orders'))return [{payload:JSON.stringify({id:'routine',title:'保養',cycle:'月'})}];
   if(sql.includes('FROM public.repair_tasks'))return [];
@@ -48,9 +49,17 @@ const conn={async query(sql){
     {task_id:'old',task_title:'【測試】烽火台黃燈｜舊資料',task_kind:'nonroutine',account:1,employee_name:'人員',started_at:start,completed_at:start+70000,status:'done'},
   ];
   throw Error('Unexpected query: '+sql);
+};
+let deltaReads=0;
+const conn={async query(sql,args){
+  if(sql.includes('FROM public.users'))return fixtures(sql);
+  if(sql.startsWith('SELECT version'))return [{version:1}];
+  assert.match(sql,/FROM public.read_changes/);
+  deltaReads++;
+  return fixtures('FROM public.'+args[0]).map((row,i)=>({...row,id:String(i),record_id:String(i),change_version:1,deleted:false}));
 }};
 const route=fs.readFileSync(new URL('../src/routes/workTiming.js',import.meta.url),'utf8').replace(/^import .*;\r?\n/gm,'').replace('export const workTimingRouter','const workTimingRouter');
-const backend=vm.createContext({Router:express.Router,requireSession(){},withDb:fn=>fn(conn),summarizeTiming,isBeaconTask,summarizeBeaconReports});
+const backend=vm.createContext({Router:express.Router,readCache:createReadCache(),requireSession(){},withDb:fn=>fn(conn),summarizeTiming,isBeaconTask,summarizeBeaconReports});
 vm.runInContext(route+'\nglobalThis.router=workTimingRouter;',backend);
 const server=express().use('/api',backend.router).listen(0,'127.0.0.1');await new Promise(resolve=>server.once('listening',resolve));
 let data;
@@ -58,6 +67,10 @@ try{
   const response=await fetch(`http://127.0.0.1:${server.address().port}/api/reports/task-durations`);
   assert.equal(response.status,200);data=await response.json();assert.equal(data.beaconReports.length,3);
   assert.deepEqual(data.groups.map(group=>group.title),['保養'],'sensor tasks are excluded from ordinary report groups');
+  const again=await (await fetch(response.url)).json();
+  assert.deepEqual(again.groups,data.groups);
+  assert.deepEqual(again.beaconReports,data.beaconReports);
+  assert.equal(deltaReads,4,'unchanged report does not reload any of the four tables');
 }finally{await new Promise(resolve=>server.close(resolve));}
 
 const localFrontend=new URL('../../app.js',import.meta.url);

@@ -1,6 +1,10 @@
 import { Router } from 'express';
 import { withDb, withDispatchTransaction } from '../db.js';
 
+import {readCache} from '../readCache.js';
+
+// Only these sections have revision triggers. Always fetch untracked sections.
+const trackedTables = new Set(['assets','asset_categories','asset_spaces','asset_floors']);
 const sections = {
   facilities: ['asset_facilities', {name:'大樓名稱', external_code:'大樓代碼'}],
   floors: ['asset_floors', {name:'樓層名稱', category:'樓層類別', level_order:'樓層順序', mezzanine_order:'夾層順序'}],
@@ -61,8 +65,11 @@ export function createMaintenanceRouter(read=withDb, write=withDispatchTransacti
     await read(async conn=>{
       for(const [section,[table,fields]] of Object.entries(sections)) {
         const facility=section==='facilities'?'id AS facility_id':'facility_id,source_data';
-        const rows=await conn.query(`SELECT id,${facility},xmin::text AS revision,${Object.keys(fields).join(',')}
+        const load=()=>conn.query(`SELECT id,${facility},xmin::text AS revision,${Object.keys(fields).join(',')}
           ${section==='assets'?',active':''} FROM public.${table} ORDER BY ${Object.keys(fields)[0]},id`);
+        const rows=trackedTables.has(table)
+          ? await readCache.value(conn,'master:'+table,[table],load)
+          : await load();
         catalog[section]={fields,rows:rows.map(({source_data,...row})=>({...row,extra:extraFields(section,source_data)}))};
       }
     });

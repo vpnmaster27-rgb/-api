@@ -3,6 +3,8 @@ import { requireSession } from '../authSessions.js';
 import { withDispatchTransaction } from '../db.js';
 import { isTestOperator, sensorAction, sensorOverview, testEquipment } from '../sensorDispatch.js';
 
+import {readCache} from '../readCache.js';
+
 export const sensorsRouter = Router();
 sensorsRouter.use('/sensors', requireSession, (req, res, next) => {
   res.set('Cache-Control', 'no-store');
@@ -11,7 +13,11 @@ sensorsRouter.use('/sensors', requireSession, (req, res, next) => {
 });
 sensorsRouter.get('/sensors/:equipment', async (req, res) => {
   if (req.params.equipment !== testEquipment) return res.status(404).json({ message: '找不到測試設備。' });
-  res.json(await withDispatchTransaction(sensorOverview));
+  // Check the committed revision inside the same dispatch lock as writes.
+  // Only GET is cached. Commands still load and lock the current three orders.
+  res.json(await withDispatchTransaction(conn => readCache.value(
+    conn, 'sensor-overview:' + testEquipment, ['emergency_tasks'], () => sensorOverview(conn)
+  )));
 });
 sensorsRouter.post('/sensors/:equipment/:sensor/:action', async (req, res, next) => {
   if (req.params.equipment !== testEquipment) return res.status(404).json({ message: '找不到測試設備。' });

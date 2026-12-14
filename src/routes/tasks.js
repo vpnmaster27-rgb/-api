@@ -6,7 +6,7 @@ import { takeOverWorkOrder } from '../supervisorTakeover.js';
 import { withDb, withDispatchTransaction } from '../db.js';
 import { taipeiDateKey, taskStartDateKey, taskDeadlineAt, validDispatchTime, DEFAULT_DISPATCH_TIME } from '../taskDates.js';
 import { rotateScheduledTasks } from '../rotationDispatch.js';
-import { hydrateAssetTasks,loadAssetCatalog,persistTaskAssets } from '../taskAssets.js';
+import { hydrateAssetTasks,loadAssetCatalog,readAssetCatalog,persistTaskAssets } from '../taskAssets.js';
 import { syncCompletedTaskLogs } from '../taskLogSync.js';
 import { assertLatestMutation, mutationTime, stampTask, WEB_OPERATOR } from '../taskMutation.js';
 import {readCache} from '../readCache.js';
@@ -219,11 +219,13 @@ tasksRouter.post('/tasks/initialize', async (req, res, next) => {
       const current = await conn.query('SELECT COUNT(*)::int AS task_count FROM public.work_orders');
       const time = mutationTime(req.body?.clientModifiedAt);
       let imported = 0;
+      let catalog;
       for (const originalTask of tasks) {
         const task = markForToday(originalTask);
         const exists = await conn.query('SELECT id FROM public.work_orders WHERE id = $1', [String(task.id)]);
         if (exists.length) continue;
-        await upsertTask(conn, task, undefined, undefined, { time, operator: WEB_OPERATOR });
+        catalog ??= await loadAssetCatalog(conn);
+        await upsertTask(conn, task, catalog, undefined, { time, operator: WEB_OPERATOR });
         imported += 1;
       }
       return { initialized: Number(current?.[0]?.task_count ?? 0) === 0, imported };
@@ -245,7 +247,7 @@ tasksRouter.post('/tasks/sync', async (req, res, next) => {
     let saved = 0;
     let deleted = 0;
     await withDispatchTransaction(async (conn) => {
-      const catalog=await loadAssetCatalog(conn);
+      const catalog=tasks.length ? await readAssetCatalog(conn) : undefined;
       const time = mutationTime(req.body?.clientModifiedAt);
       const expectedExistingIds = new Set(Array.isArray(req.body?.expectedExistingIds) ? req.body.expectedExistingIds : []);
       for (const task of tasks) {

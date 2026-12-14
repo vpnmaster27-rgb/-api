@@ -7,6 +7,8 @@ import { syncCompletedTaskLogs } from '../taskLogSync.js';
 import { takeOverWorkOrder } from '../supervisorTakeover.js';
 import { assertLatestMutation, mutationTime } from '../taskMutation.js';
 
+import {readCache} from '../readCache.js';
+
 export const workTimingRouter=Router();
 
 const statusError=(status,message)=>Object.assign(new Error(message),{status});
@@ -140,12 +142,12 @@ workTimingRouter.get('/reports/task-durations',async(_req,res,next)=>{
   try{
     const result=await withDb(async conn=>{
       const people=await conn.query('SELECT account,username FROM public.users ORDER BY id');
-      const catalog=(await conn.query('SELECT payload FROM public.work_orders')).flatMap(row=>{try{return [JSON.parse(row.payload)];}catch{return [];}});
-      const repairs=await conn.query('SELECT payload FROM public.repair_tasks');
-      const emergencies=await conn.query('SELECT payload FROM public.emergency_tasks');
+      const catalog=(await readCache.rows(conn,'work_orders')).flatMap(row=>{try{return [JSON.parse(row.payload)];}catch{return [];}});
+      const repairs=await readCache.rows(conn,'repair_tasks');
+      const emergencies=await readCache.rows(conn,'emergency_tasks');
       for(const row of emergencies)catalog.push(row.payload);
       for(const row of repairs){try{catalog.push(typeof row.payload==='string'?JSON.parse(row.payload):row.payload);}catch{/* Ignore unreadable historical payloads. */}}
-      const records=await conn.query('SELECT * FROM public.task_work_times');
+      const records=await readCache.rows(conn,'task_work_times');
       const beaconTasks=catalog.filter(isBeaconTask);
       const beaconIds=new Set(beaconTasks.map(task=>String(task.id)));
       for(const record of records){
