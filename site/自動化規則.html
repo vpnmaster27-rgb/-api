@@ -150,11 +150,12 @@
     if(!Array.isArray(rows)||!rows.length)throw new Error('尚無例行任務主檔，請先初始化資料庫。');
     const missing=rows.find(row=>!(row.minutes>0));
     if(missing)throw new Error('請先補齊「'+missing.name+'」的設備保養時間，再重新排程。');
-    hasCatalogChanges=rows.some(row=>row.legacyMinutes!==row.minutes);
+    hasCatalogChanges=rows.some(row=>row.edited||row.legacyMinutes!==row.minutes);
     tasks.splice(0,tasks.length,...rows.map(row=>({
       name:row.name,cycle:row.cycle,people:row.people,hours:row.minutes/60,source:row.source,
       facilityId:row.facilityId,facilityName:row.facilityName,
-      routineAssetIds:row.legacyMinutes==null?row.assetIds:undefined,
+      dispatchTime:row.dispatchTime??'08:00',
+      routineAssetIds:row.explicitAssets||row.legacyMinutes==null?row.assetIds:undefined,
     })));
   }
   const htmlText=value=>String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));

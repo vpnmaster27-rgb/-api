@@ -2291,7 +2291,9 @@
             createdAt: prev?.createdAt || Date.now(),
             dueAt: taskDeadlineAt({ startAt }),
             startAt,
-            dispatchTime: prev?.dispatchTime || '08:00',
+            dispatchTime: prev?.dispatchTime && prev.dispatchTime !== (prev.routineDispatchTime || '08:00')
+              ? prev.dispatchTime : task.dispatchTime || prev?.dispatchTime || '08:00',
+            routineDispatchTime: task.dispatchTime || '08:00',
             hours: Number(task.hours) || 0,
             requiredPeople: Number(task.people) || 1,
             itemNo: Array.isArray(message.items) ? message.items.findIndex((item) => item.name === task.name) + 1 : null,
@@ -2304,6 +2306,9 @@
             description: `${planYear} 年度保養安排｜${date}\n週期：${task.cycle || "—"}｜需求人數：${task.people || 1} 人｜每人作業時間：${task.hours || 0} 小時${task.source ? `\n來源工項：${task.source}` : ""}`,
             timeline: prev?.timeline || [{ time: Date.now(), text: `依自動化規則排程，指派給機電工程師：${assigned.username}` }],
           };
+          if (Array.isArray(task.routineAssetIds) && !task.routineAssetIds.length) {
+            for (const key of ['assetIds','floorNames','locationDisplay','assetMatchSource','equipment']) delete order[key];
+          }
           desired.set(id, order);
         });
       });

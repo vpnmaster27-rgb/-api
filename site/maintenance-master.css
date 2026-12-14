@@ -1,6 +1,10 @@
 .mm-tools,.mm-actions { display:flex; flex-wrap:wrap; align-items:end; gap:12px; }
 .mm-panel { display:grid; gap:14px; }
 .mm-panel p { margin:0; }
+.mm-sort { display:inline-flex; align-items:center; gap:6px; padding:8px 0; margin:-8px 0; border:0; background:none; color:inherit; font:inherit; letter-spacing:inherit; cursor:pointer; }
+.mm-sort span { font-size:11px; }
+.mm-panel th[aria-sort] .mm-sort span,.mm-sort:hover { color:var(--primary,#b42737); }
+.mm-panel table.data th:last-child { cursor:default; }
 .mm-field { display:grid; gap:5px; font-size:14px; min-width:0; }
 .mm-field input,.mm-field select,.mm-field textarea { width:100%; box-sizing:border-box; padding:8px 10px; font:inherit; color:inherit; background:var(--surface,#fff); border:1px solid var(--border,#b6bfca); border-radius:6px; }
 .mm-dialog { max-width:min(720px,94vw); width:100%; max-height:88vh; overflow:auto; border:0; border-radius:12px; padding:22px; color:var(--text,#202735); background:var(--surface,#fff); }

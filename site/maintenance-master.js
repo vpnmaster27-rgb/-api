@@ -7,6 +7,20 @@
     spaces:['source_name','display_name','floor_id'], categories:['name','description'], models:['model_number','manufacturer','category_id'],
     assets:['name','space_id','category_id','tag_number','maintenance_minutes']};
 
+  const strokeOrder=new Intl.Collator('zh-Hant-TW-u-co-stroke',{numeric:true,sensitivity:'base'});
+  function sortGroup(text) {
+    if(/^[a-z]/i.test(text)) return 0;
+    if(/^\d/.test(text)) return 1;
+    return /^\p{Script=Han}/u.test(text)?2:3;
+  }
+  function compareValues(left,right,key,direction) {
+    const a=String(left??'').trim().normalize('NFKC'), b=String(right??'').trim().normalize('NFKC');
+    if(!a||!b) return Number(!a)-Number(!b);
+    if(key==='cycle') return direction*(cycles.indexOf(a)-cycles.indexOf(b));
+    if(['level_order','maintenance_minutes','people','minutes'].includes(key)) return direction*(Number(a)-Number(b));
+    return direction*(sortGroup(a)-sortGroup(b)||strokeOrder.compare(a,b));
+  }
+
   function el(tag,text,cls) {
     const node=document.createElement(tag);
     if(text!=null) node.textContent=text;
@@ -55,6 +69,7 @@
     const status=el('p','正在讀取主檔…'), toolbar=el('div',null,'mm-tools'), results=el('div',null,'table-wrap');
     status.setAttribute('role','status'); panel.append(toolbar,status,results); host.replaceChildren(panel);
     let catalog, routines, facility='', section='assets', search='';
+    let sortIndex=view==='routines'?1:0, direction=1;
     const rowName=(type,row)=>type==='spaces'?row.source_name+(row.display_name!==row.source_name?' · '+row.display_name:''):
       type==='models'?row.manufacturer+' · '+row.model_number:row.name;
     function valueText(key,row) {
@@ -86,28 +101,61 @@
         const types=el('select');
         Object.entries(labels).forEach(([key,label])=>types.add(option(key,label)));
         types.value=section;
-        types.onchange=()=>{section=types.value;search='';renderTools();list();};
+        types.onchange=()=>{section=types.value;search='';sortIndex=0;direction=1;renderTools();list();};
         toolbar.append(field('主檔種類',types));
       }
       const input=el('input'); input.type='search';input.placeholder=view==='catalog'?'輸入名稱、位置或編號':'輸入任務或設備名稱';input.value=search;
       input.oninput=()=>{search=input.value;list();}; toolbar.append(field('搜尋',input));
-      if(view==='routines') toolbar.append(button('新增例行任務',addRoutine,true));
+      if(view==='routines') toolbar.append(button('新增例行任務',()=>editRoutine(),true));
     }
     function list() {
       const table=el('table',null,'data'), head=table.createTHead().insertRow(), body=table.createTBody();
-      const headers=view==='catalog'?[...columns[section].map(k=>catalog[section].fields[k]),'操作']:['名稱','週期','人數','設備','預估時間'];
-      headers.forEach(h=>head.append(el('th',h)));
+      const headers=view==='catalog'?[...columns[section].map(k=>catalog[section].fields[k]),'操作']:['名稱','週期','人數','設備','預估時間','發佈時間','操作'];
+      headers.forEach((h,i)=>{
+        const th=el('th');
+        th.scope='col';
+        head.append(th);
+        if(i===headers.length-1) {
+          th.textContent=h;
+          return;
+        }
+        const active=i===sortIndex, ascending=active&&direction===1;
+        if(active) th.setAttribute('aria-sort',ascending?'ascending':'descending');
+        const toggle=el('button',h,'mm-sort');
+        toggle.type='button';
+        toggle.title=ascending?'改為降冪排列':'改為升冪排列';
+        const arrow=el('span',active?(ascending?'▲':'▼'):'△');
+        arrow.setAttribute('aria-hidden','true');
+        toggle.append(arrow);
+        toggle.onclick=()=>{
+          direction=ascending?-1:1;
+          sortIndex=i;
+          list();
+          results.querySelectorAll('.mm-sort')[i].focus({preventScroll:true});
+        };
+        th.append(toggle);
+      });
       const query=search.trim().toLocaleLowerCase();
       const assets=new Map(catalog.assets.rows.map(a=>[a.id,a]));
+      const equipmentNames=row=>row.assetIds.map(id=>assets.get(id)?.name||id).join('、');
       const items=view==='catalog'?catalog[section].rows.filter(r=>r.facility_id===facility):routines.filter(r=>r.facilityId===facility);
+      if(view==='catalog') {
+        const key=columns[section][sortIndex], first=columns[section][0];
+        items.sort((a,b)=>compareValues(valueText(key,a),valueText(key,b),key,direction)
+          ||compareValues(valueText(first,a),valueText(first,b),first,1));
+      } else {
+        const key=['name','cycle','people','assetIds','minutes','dispatchTime'][sortIndex];
+        const sortValue=row=>key==='assetIds'?equipmentNames(row):row[key];
+        items.sort((a,b)=>compareValues(sortValue(a),sortValue(b),key,direction)
+          ||compareValues(a.name,b.name,'name',1));
+      }
       let count=0;
       for(const row of items) {
         let cells;
         if(view==='catalog') cells=columns[section].map(k=>valueText(k,row));
         else {
-          const names=row.assetIds.map(id=>assets.get(id)?.name||id);
-          cells=[row.name,row.cycle,row.people+' 人',names.join('、')||'尚未對應設備',
-            row.minutes==null?'待補設備工時':row.minutes+' 分鐘'+(row.legacyMinutes&&(!names.length||row.missing)?'（原工項工時）':'')];
+          cells=[row.name,row.cycle,row.people+' 人',equipmentNames(row)||'尚未對應設備',
+            row.minutes==null?'待補設備工時':row.minutes+' 分鐘',row.dispatchTime??'08:00'];
         }
         if(!cells.join(' ').toLocaleLowerCase().includes(query))continue;
         const tr=body.insertRow(); count++;
@@ -117,10 +165,13 @@
             const details=el('details'); details.append(el('summary',row.assetIds.length+' 台設備'),el('p',v));td.append(details);
           } else td.textContent=v===''?(view==='catalog'&&columns[section][i]==='maintenance_minutes'?'待填':'—'):v;
         });
-        if(view==='catalog') tr.insertCell().append(button('編輯',()=>editRow(row)));
+        tr.insertCell().append(button('編輯',()=>view==='catalog'?editRow(row):editRoutine(row)));
       }
       results.replaceChildren(table);
       status.textContent=count?'顯示 '+count+' 筆，共 '+items.length+' 筆。':'沒有符合條件的資料。';
+      if(view==='routines'&&routines.some(r=>!r.revision||!r.dispatchTime)) {
+        status.textContent+=' 目前 API 版本過舊，發佈時間暫顯示預設值。請重新啟動 API 並重新整理網頁後再儲存。';
+      }
     }
     function editRow(row) {
       const fields=catalog[section].fields, inputs=[], extraInputs=[];
@@ -154,23 +205,37 @@
       }
       dialog.showModal();
     }
-    function addRoutine() {
-      const assets=catalog.assets.rows.filter(a=>a.active&&a.facility_id===facility), selected=new Set();
+    function editRoutine(row) {
+      const assets=catalog.assets.rows.filter(a=>a.active&&a.facility_id===facility), selected=new Set(row?.assetIds);
       const name=el('input'), cycle=el('select'), people=el('input'), searchBox=el('input');
       const pick=el('div',null,'mm-picker'), estimate=el('p');
-      const {dialog,body}=editDialog(panel,'新增例行任務',async()=>{
-        if(!selected.size)throw new Error('請至少選擇一台設備。');
-        await request(base,'routines',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
-          name:name.value,cycle:cycle.value,people:Number(people.value),assetIds:[...selected],facilityId:facility})});
-        search=''; await reload('已新增例行任務。');
+      const time=el('select'), minutes=el('input');
+      const {dialog,body}=editDialog(panel,row?'編輯例行任務':'新增例行任務',async()=>{
+        if(routines.some(r=>!r.revision||!r.dispatchTime)) throw new Error('目前 API 尚未支援新版欄位，請重新啟動 API 並重新整理網頁。');
+        await request(base,row?'routines/'+row.id:'routines',{method:row?'PATCH':'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+          name:name.value,cycle:cycle.value,people:Number(people.value),assetIds:[...selected],facilityId:facility,
+          revision:row?.revision,dispatchTime:time.value,manualMinutes:minutes.value===''?null:Number(minutes.value)})});
+        if(!row)search='';
+        await reload(row?'已更新例行任務。':'已新增例行任務。');
       });
-      name.required=true;name.maxLength=120;cycles.forEach(c=>cycle.add(option(c,c)));people.type='number';people.min='1';people.step='1';people.value='1';people.required=true;
+      name.required=true;name.maxLength=120;cycles.forEach(c=>cycle.add(option(c,c)));people.type='number';people.min='1';people.step='1';people.required=true;
+      for(let i=0;i<48;i++) {
+        const label=String(Math.floor(i/2)).padStart(2,'0')+(i%2?':30':':00');
+        time.add(option(label,label));
+      }
+      time.value=row?.dispatchTime??'08:00';
+      name.value=row?.name??''; cycle.value=row?.cycle??cycles[0]; people.value=row?.people??1;
+      minutes.type='number'; minutes.min='1'; minutes.step='1'; minutes.value=row?.manualMinutes??'';
+      minutes.oninput=updateTotal;
       searchBox.type='search';searchBox.placeholder='設備名稱、空間或標籤';
       function updateTotal(){
         const checked=assets.filter(a=>selected.has(a.id));
         const missing=checked.filter(a=>a.maintenance_minutes==null);
-        estimate.textContent='已選 '+checked.length+' 台，'+(missing.length?'請先至大樓主檔補時間：'+missing.map(a=>a.name).join('、'):
-          '預估 '+checked.reduce((sum,a)=>sum+a.maintenance_minutes,0)+' 分鐘。');
+        const auto=checked.length&&!missing.length?checked.reduce((sum,a)=>sum+Number(a.maintenance_minutes),0):row?.legacyMinutes;
+        minutes.placeholder=auto?'自動計算 '+auto:'請輸入分鐘數';
+        estimate.textContent='已選 '+checked.length+' 台。'+(minutes.value?'手動設定 '+minutes.value+' 分鐘，清空可恢復自動計算。':
+          auto?'預估 '+auto+' 分鐘。'+(missing.length?'部分設備尚未填寫工時，沿用任務預設值。':''):
+          '請填寫預估時間，或選擇已設定工時的設備。');
       }
       function showAssets(){
         pick.replaceChildren();
@@ -185,7 +250,9 @@
         if(!pick.childElementCount)pick.textContent='沒有符合的設備。';
       }
       searchBox.oninput=showAssets;pick.classList.add('mm-wide');estimate.className='mm-wide';
-      body.append(field('名稱',name),field('週期',cycle),field('人數',people),field('搜尋設備',searchBox),pick,estimate);
+      body.append(field('名稱',name),field('週期',cycle),field('人數',people),field('發佈時間',time),
+        el('small','重新排程後生效。08:35 派發 08:35～13:00 前的任務；13:00 派發 13:00～18:00 前的任務；18:00 派發當天 18:00～隔天 08:35 前的任務。','mm-wide'),
+        field('預估時間（分鐘）',minutes),field('搜尋設備',searchBox),estimate,pick);
       showAssets();updateTotal();dialog.showModal();
     }
     await reload();
