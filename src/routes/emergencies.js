@@ -5,7 +5,7 @@ import { requireSession } from '../authSessions.js';
 import { syncCompletedTaskLogs } from '../taskLogSync.js';
 import { ownsRepair,repairStatus,repairError,changeRepairStatus,pauseRepairClock } from '../repairTasks.js';
 import { WEB_OPERATOR,stampTask } from '../taskMutation.js';
-import { isTestOperator,sensorAction } from '../sensorDispatch.js';
+import { canHandleSensor,appSensorState,sensorAction } from '../sensorDispatch.js';
 import {readCache} from '../readCache.js';
 
 export const emergenciesRouter=Router();
@@ -19,6 +19,9 @@ emergenciesRouter.use('/web/emergencies',(req,_res,next)=>{
 });
 const run=fn=>async(req,res,next)=>{try{await fn(req,res);}catch(error){if(error.status)res.status(error.status).json({message:error.message});else next(error);}};
 const taskFrom=row=>({...row.payload,revision:row.revision});
+function forApp(task,user) {
+  return task.sensorTest ? {...task,sensorCase:appSensorState(task.sensorCase,user)} : task;
+}
 const uuid=id=>{
   const value=String(id).replace(/^emergency-/,'');
   if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value))repairError(400,'案件識別碼不正確');
@@ -27,12 +30,18 @@ const uuid=id=>{
 const listEmergencies=run(async(req,res)=>{
   const rows=(await withDb(c=>readCache.rows(c,'emergency_tasks'))).filter(row=>{
     const task=row.payload;
-    if(String(task.sensorTest)==='true')return (isTestOperator(req.authUser)||req.webAdministrator===true)&&String(task.sensorVisible)==='true';
+    if(String(task.sensorTest)==='true'){
+      if(String(task.sensorVisible)!=='true')return false;
+      if(req.webAdministrator)return true;
+      return canHandleSensor(req.authUser) && (task.assignedToId==null ||
+        String(task.assignedToId)===String(req.authUser.account) ||
+        (req.authUser.supervisor===true && task.sensorCase?.phase==='review'));
+    }
     return req.authUser.supervisor===true||String(task.assignedToId)===String(req.authUser.account)
       ||(task.assignedToId==null&&['OPEN','UNASSIGNED'].includes(row.status));
   }).sort((a,b)=>Number(b.updated_at)-Number(a.updated_at)||String(a.id).localeCompare(String(b.id)));
   const tasks=rows.map(taskFrom).filter(task=>keepTask(task));
-  const result={tasks};
+  const result={tasks:req.webAdministrator ? tasks : tasks.map(task=>forApp(task,req.authUser))};
   if(req.webAdministrator){
     result.tasks=tasks.filter(task=>task.sensorTest!==true);
     // This Web list can be read without a session. Omit drafts, review notes, and employee data.
@@ -55,10 +64,12 @@ async function mutate(req,transfer,claim=false){
     if(!row)repairError(404,'找不到此緊急異常案件');
     const previous=taskFrom(row),user=req.authUser;
     if(previous.sensorTest===true){
-      if(transfer||(!claim&&req.body?.status!=='waiting_upload'))repairError(400,'請使用感測器測試 API 分派、填寫及覆核。');
-      await sensorAction(conn,previous.sensorId,'claim',req.body??{},user,previous.id);
+      if(req.webAdministrator)repairError(403,'請使用 App 操作烽火台任務。');
+      if(!transfer&&!claim&&req.body?.status!=='waiting_upload')repairError(400,'請使用感測器表單操作。');
+      if(!transfer && claim!==(previous.assignedToId==null))repairError(409,'處理人已變更，請重新整理。');
+      await sensorAction(conn,previous.sensorId,transfer?'assign':'claim',req.body??{},user,previous.id);
       const [current]=await conn.query('SELECT payload,revision FROM public.emergency_tasks WHERE id=$1',[id]);
-      return taskFrom(current);
+      return forApp(taskFrom(current),user);
     }
     if(claim){
       if(previous.assignedToId!=null||!['todo','unassigned'].includes(repairStatus(previous)))repairError(409,'案件已被接取或指派，請重新整理');

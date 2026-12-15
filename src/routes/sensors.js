@@ -8,7 +8,7 @@ import {readCache} from '../readCache.js';
 export const sensorsRouter = Router();
 sensorsRouter.use('/sensors', requireSession, (req, res, next) => {
   res.set('Cache-Control', 'no-store');
-  if (!isTestOperator(req.authUser)) return res.status(403).json({ message: '這組測試 API 僅開放指定主管測試帳號。' });
+  if (req.method !== 'POST' && !isTestOperator(req.authUser)) return res.status(403).json({ message: '這組測試 API 僅開放指定主管測試帳號。' });
   next();
 });
 sensorsRouter.get('/sensors/:equipment', async (req, res) => {

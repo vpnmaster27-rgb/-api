@@ -1,4 +1,5 @@
 import { repairError, changeRepairStatus } from './repairTasks.js';
+import { canAccessRole } from './roleAccess.js';
 import { queueUserNotification } from './pushNotifications.js';
 
 export const testEquipment = 'DEMO-01';
@@ -12,6 +13,14 @@ const sensorKeys = sensor => Object.keys(levels).map(level => key(sensor, level)
 const check = (passes, message, status = 409) => { if (!passes) repairError(status, message); };
 export function isTestOperator(user) {
   return Number(user?.account) === testAccount && user?.supervisor === true;
+}
+
+export const canHandleSensor = user => user?.account != null && canAccessRole(user, ['機電']);
+
+// The test equipment reuses orders across cycles. Do not publish older records to new handlers.
+export function appSensorState(state, user) {
+  if (isTestOperator(user)) return state;
+  return { ...state, history: state.history.filter(event => event.cycle === state.cycle) };
 }
 
 export async function seedSensorDispatch(conn) {
@@ -78,7 +87,11 @@ async function save(conn, rows, state, now) {
 }
 
 export async function sensorAction(conn, sensor, action, body, operator, presentedOrder = null) {
-  check(isTestOperator(operator), '此測試流程僅開放指定主管測試帳號。', 403);
+  const reviewing = action === 'approve' || action === 'reject';
+  const appCommand = (presentedOrder != null && ['claim','assign'].includes(action)) || action === 'submit' || reviewing;
+  check(appCommand ? canHandleSensor(operator) : isTestOperator(operator), '沒有此操作權限。', 403);
+  if (reviewing || action === 'assign') check(operator.supervisor === true, '只有主管可指派或覆核。', 403);
+  let notifyId = operator.id;
   const rows = await loadGroup(conn, sensor);
   const { revision, orders, ...state } = view(rows);
   const now = Date.now();
@@ -107,21 +120,32 @@ export async function sensorAction(conn, sensor, action, body, operator, present
   } else {
     check(body.revision === revision, '工單版本已更新，請重新取得 revision。');
     if (presentedOrder) check(orders.some(order => order.id === presentedOrder && order.visible), '這張工單已隱藏，請重新整理。');
-    if (action === 'assign') {
-      check(state.phase === 'awaiting_assignment', '目前沒有待分派的工單。');
-      check(Number(body.account) === testAccount, '此測試僅能分派給 115070。', 400);
-      check(operator.is_present === true, '測試帳號目前未出勤。');
-      state.worker = { account: testAccount, username: operator.username };
+    const selfStart = presentedOrder != null && action === 'claim' && state.phase === 'awaiting_assignment';
+    if (action === 'assign' || selfStart) {
+      check(state.phase === 'awaiting_assignment', '任務已被接取或指定處理人。');
+      let person = operator;
+      if (action === 'assign' && presentedOrder != null) {
+        const account = Number(body.account);
+        check(Number.isSafeInteger(account) && account > 0, '請選擇有效的處理人。', 400);
+        [person] = await conn.query('SELECT id,account,username,is_present,role FROM public.users WHERE account=$1', [account]);
+        check(canHandleSensor(person), '請選擇能處理緊急異常的人員。', 400);
+        notifyId = person.id;
+      } else if (!selfStart) {
+        check(Number(body.account) === testAccount, '此測試僅能分派給 115070。', 400);
+      }
+      check(person.is_present === true, '處理人目前未出勤。');
+      state.worker = { account: Number(person.account), username: person.username };
       state.assignedBy = operator.username;
       state.phase = 'assigned';
-      record('assign', { account: testAccount, by: operator.username });
-    } else {
-      check(state.worker?.account === Number(operator.account), '這組工單尚未分派給目前帳號。', 403);
+      record('assign', { account: state.worker.account, by: operator.username });
+    }
+    if (action !== 'assign') {
+      if (!reviewing) check(state.worker?.account === Number(operator.account), '這組工單尚未分派給目前帳號。', 403);
       if (action === 'claim') {
         check(state.phase === 'assigned', '工單已接取或尚未分派。');
         state.phase = 'in_progress';
         state.acceptedAt = changeRepairStatus({ status: 'todo' }, 'waiting_upload', now).acceptedAt;
-        record('claim', { account: testAccount });
+        record('claim', { account: state.worker.account });
       } else if (action === 'draft' || action === 'submit') {
         check(state.phase === 'in_progress', '僅處理中的工單可以填寫。');
         check(typeof body.text === 'string' && body.text.length <= 2000 && (action === 'draft' || body.text.trim()), '請提供有效的處理紀錄，最多 2000 字。', 400);
@@ -150,9 +174,9 @@ export async function sensorAction(conn, sensor, action, body, operator, present
   const result = await save(conn, rows, state, now);
   if (action === 'assign') {
     const active = rows.find(row => row.payload.sensorVisible);
-    await queueUserNotification(conn, operator.id, '烽火台測試派工', active.payload.title, active.payload.id);
+    await queueUserNotification(conn, notifyId, '烽火台測試派工', active.payload.title, active.payload.id);
   }
-  return result;
+  return appSensorState(result, operator);
 }
 
 export async function sensorOverview(conn) {
