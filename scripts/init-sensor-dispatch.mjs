@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import sharp from 'sharp';
+const photo='data:image/jpeg;base64,'+(await sharp({create:{width:16,height:16,channels:3,background:'white'}}).jpeg().toBuffer()).toString('base64');
 import { withDispatchTransaction, shutdown } from '../src/db.js';
 import { seedSensorDispatch, sensorAction, sensorOverview, testAccount } from '../src/sensorDispatch.js';
 
@@ -12,7 +14,7 @@ try {
       console.log('Six sensor test orders exist.');
       return;
     }
-    const [operator] = await conn.query('SELECT id,account,username,supervisor,is_present FROM public.users WHERE account=$1', [testAccount]);
+    const [operator] = await conn.query('SELECT id,account,username,supervisor,is_present,role FROM public.users WHERE account=$1', [testAccount]);
     let voltage = overview.sensors.find(sensor => sensor.sensorId === 'VOLTAGE');
     const post = async (action, fields = {}, order = null) => {
       voltage = await sensorAction(conn, 'VOLTAGE', action, { revision: voltage.revision, ...fields }, operator, order);
@@ -31,10 +33,10 @@ try {
     await post('signal', { eventId: eventId + '-flash', level: 'FLASHING_RED' });
     assert.equal(voltage.draft, 'rollback example');
     assert.equal(voltage.orders.find(order => order.visible).level, 'FLASHING_RED');
-    await post('submit', { text: voltage.draft });
+    await post('submit', { text: voltage.draft, photo });
     await post('signal', { eventId: eventId + '-red', level: 'RED' });
     await assert.rejects(() => post('approve'), { status: 409 });
-    await post('submit', { text: voltage.draft });
+    await post('submit', { text: voltage.draft, photo });
     await sensorAction(conn, 'CURRENT', 'signal', { eventId, level: 'RED' }, operator);
     await post('approve');
     assert(voltage.orders.every(order => order.status === 'done' && !order.visible));

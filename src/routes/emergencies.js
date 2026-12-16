@@ -20,7 +20,7 @@ emergenciesRouter.use('/web/emergencies',(req,_res,next)=>{
 const run=fn=>async(req,res,next)=>{try{await fn(req,res);}catch(error){if(error.status)res.status(error.status).json({message:error.message});else next(error);}};
 const taskFrom=row=>({...row.payload,revision:row.revision});
 function forApp(task,user) {
-  return task.sensorTest ? {...task,sensorCase:appSensorState(task.sensorCase,user)} : task;
+  return task.sensorTest ? {...task,supportsSensorPhoto:true,sensorCase:appSensorState(task.sensorCase,user)} : task;
 }
 const uuid=id=>{
   const value=String(id).replace(/^emergency-/,'');
@@ -55,6 +55,15 @@ const listEmergencies=run(async(req,res)=>{
   res.set('Cache-Control','no-store').json(result);
 });
 emergenciesRouter.get('/emergencies',listEmergencies);
+emergenciesRouter.get('/emergencies/photos/:id',run(async(req,res)=>{
+  const user=req.authUser;
+  if(!canHandleSensor(user))repairError(403,'沒有查看照片的權限');
+  const [photo]=await withDb(c=>c.query(
+    'SELECT jpeg FROM dispatch_private.sensor_photos WHERE id=$1 AND (owner_id=$2 OR $3::boolean)',
+    [uuid(req.params.id),user.id,user.supervisor===true]));
+  if(!photo)repairError(404,'找不到照片');
+  res.set('Cache-Control','private, no-store').json({photo:'data:image/jpeg;base64,'+photo.jpeg.toString('base64')});
+}));
 emergenciesRouter.get('/web/emergencies',listEmergencies);
 
 async function mutate(req,transfer,claim=false){

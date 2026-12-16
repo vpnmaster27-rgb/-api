@@ -2067,7 +2067,7 @@
     return `${days ? days + " 天 " : ""}${hours ? hours + " 小時 " : ""}${Math.floor(seconds % 3600 / 60)} 分 ${seconds % 60} 秒`;
   }
   function beaconLight(level) {
-    const lights = { YELLOW: ["黃燈", "yellow"], FLASHING_RED: ["閃紅燈", "flashing-red"], RED: ["紅燈", "red"] };
+    const lights = { YELLOW: ["黃燈", "yellow"], FLASHING_RED: ["閃紅燈", "flashing-red"], RED: ["紅燈", "red"], MAINTENANCE: ["維修燈", "maintenance"] };
     const [label, tone] = lights[level] || [level || "未亮燈", "none"];
     return `<span class="beacon-light beacon-light-${tone}">${escapeHtml(label)}</span>`;
   }

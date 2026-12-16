@@ -1,4 +1,5 @@
 import { repairError, changeRepairStatus } from './repairTasks.js';
+import { storeSensorPhoto } from './sensorPhotos.js';
 import { canAccessRole } from './roleAccess.js';
 import { queueUserNotification } from './pushNotifications.js';
 
@@ -6,6 +7,8 @@ export const testEquipment = 'DEMO-01';
 export const testAccount = 115070;
 const sensors = { VOLTAGE: '電壓感測器', CURRENT: '電流感測器' };
 const levels = { YELLOW: '黃燈', FLASHING_RED: '閃紅燈', RED: '紅燈' };
+// Keep the three existing order IDs. Maintenance takes the red slot until cleared.
+const priority = ['YELLOW','FLASHING_RED','RED','MAINTENANCE'];
 const prefix = 'SENSOR-LIVE-TEST';
 const key = (sensor, level) => `${prefix}-${sensor}-${level}`;
 const initial = () => ({ cycle: 0, phase: 'idle', level: null, draft: '', history: [] });
@@ -69,10 +72,16 @@ async function save(conn, rows, state, now) {
     in_progress: 'waiting_upload', review: 'waiting_upload', done: 'done' }[phase];
   const databaseStatus = { unassigned: 'UNASSIGNED', todo: 'ASSIGNED', waiting_upload: 'IN_PROGRESS', done: 'DONE' }[status];
   for (const row of rows) {
-    const visible = row.payload.sensorLevel === level;
+    const redSlot = ['RED','MAINTENANCE'].includes(row.payload.sensorLevel);
+    const sensorLevel = redSlot ? (level === 'MAINTENANCE' ? 'MAINTENANCE' : 'RED') : row.payload.sensorLevel;
+    const visible = sensorLevel === level;
     const notes = phase === 'review' ? '待主管覆核（測試）' : state.reviewNote ?? '';
     const payload = {
-      ...row.payload, status, mobileStatus: status, sensorVisible: visible, sensorCase: state,
+      ...row.payload, ...(redSlot ? {
+        sensorLevel, severity: sensorLevel === 'RED' ? 'RED' : null,
+        item: sensorLevel === 'RED' ? '紅燈' : '維修燈',
+        title: '【測試】烽火台' + (sensorLevel === 'RED' ? '紅燈' : '維修燈') + '｜' + sensors[row.payload.sensorId],
+      } : {}), status, mobileStatus: status, sensorVisible: visible, sensorCase: state,
       assignedTo: worker?.username ?? null, assignedToId: worker?.account ?? null,
       assignedBy: state.assignedBy ?? null, acceptedAt: state.acceptedAt ?? null,
       completedAt: state.completedAt ?? null, date: new Date(state.startedAt ?? now).toLocaleDateString('en-CA', {timeZone:'Asia/Taipei'}).replaceAll('-', '/'),
@@ -98,17 +107,25 @@ export async function sensorAction(conn, sensor, action, body, operator, present
   const record = (type, detail = {}) => state.history.push({ type, at: now, cycle: state.cycle, ...detail });
 
   if (action === 'signal') {
-    check(Object.hasOwn(levels, body.level), 'level 必須是 YELLOW、FLASHING_RED 或 RED。', 400);
+    check(priority.includes(body.level), 'level 必須是 YELLOW、FLASHING_RED、RED 或 MAINTENANCE。', 400);
     check(typeof body.eventId === 'string' && /^[\w-]{1,80}$/.test(body.eventId), '請提供有效的 eventId。', 400);
     const prior = state.history.find(event => event.eventId === body.eventId);
     if (prior) {
       check(prior.to === body.level, 'eventId 已用於不同燈號。');
       return view(rows);
     }
+    if (state.level && priority.indexOf(body.level) <= priority.indexOf(state.level)) {
+      // Deduplicate delayed retries even after approval without invalidating an open form.
+      const ignored = { type:'ignored', at:now, cycle:state.cycle, eventId:body.eventId, to:body.level };
+      await conn.query(`UPDATE public.emergency_tasks SET payload=jsonb_insert(payload,
+        '{sensorCase,history,-1}', $2::jsonb, true) WHERE id=ANY($1::uuid[])`,
+        [rows.map(row=>row.id),JSON.stringify(ignored)]);
+      return view(rows);
+    }
     if (!state.level) {
       Object.assign(state, initial(), {
         history: state.history, cycle: state.cycle + 1, startedAt: now, worker: null,
-        assignedBy: null, acceptedAt: null, completedAt: null, reviewNote: '',
+        photoId: null, assignedBy: null, acceptedAt: null, completedAt: null, reviewNote: '',
         phase: 'awaiting_assignment',
       });
     } else if (state.level !== body.level && state.phase === 'review') {
@@ -149,11 +166,12 @@ export async function sensorAction(conn, sensor, action, body, operator, present
       } else if (action === 'draft' || action === 'submit') {
         check(state.phase === 'in_progress', '僅處理中的工單可以填寫。');
         check(typeof body.text === 'string' && body.text.length <= 2000 && (action === 'draft' || body.text.trim()), '請提供有效的處理紀錄，最多 2000 字。', 400);
-        state.draft = body.text;
+        state.draft = action === 'submit' ? body.text.trim() : body.text;
         if (action === 'submit') {
+          state.photoId = await storeSensorPhoto(conn, body.photo, operator.id);
           state.phase = 'review';
           state.reviewNote = '';
-          record('submit', { level: state.level, text: state.draft, by: operator.username });
+          record('submit', { level: state.level, text: state.draft, photoId:state.photoId, by: operator.username });
         }
       } else if (action === 'reject' || action === 'approve') {
         check(state.phase === 'review', '目前沒有可覆核的工單。');
@@ -163,6 +181,7 @@ export async function sensorAction(conn, sensor, action, body, operator, present
           state.reviewNote = body.note;
           record('reject', { note: body.note, by: operator.username });
         } else {
+          check(state.photoId && state.draft?.trim(), '請先退回補齊照片及文字說明。', 400);
           state.phase = 'done';
           state.completedAt = now;
           record('clear', { level: state.level, sensorId: sensor, by: operator.username, simulated: true });

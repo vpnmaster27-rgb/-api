@@ -3,7 +3,7 @@ window.EmergencyPanel={mount(main,{apiBase}){
   let tasks=[],sensorTasks=[],people=[],busy=false,error='',filter='todo',pending=false;
   const e=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const labels={unassigned:'未分派',todo:'待接取',waiting_upload:'處理中',parts:'待料',done:'已完成'};
-  const sensorLevels={YELLOW:'黃燈',FLASHING_RED:'閃紅燈',RED:'紅燈'};
+  const sensorLevels={YELLOW:'黃燈',FLASHING_RED:'閃紅燈',RED:'紅燈',MAINTENANCE:'維修燈'};
   function renderSensors(){
     if(!sensorTasks.length)return '';
     return `<section aria-label="烽火台測試工單"><h3>烽火台測試工單</h3>

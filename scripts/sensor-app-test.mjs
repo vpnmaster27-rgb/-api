@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import sharp from 'sharp';
+const photo='data:image/jpeg;base64,'+(await sharp({create:{width:16,height:16,channels:3,background:'white'}}).jpeg().toBuffer()).toString('base64');
 import { sensorAction } from '../src/sensorDispatch.js';
 
 const boss={id:1,account:115070,username:'主管',role:'管理員',supervisor:true,is_present:true};
@@ -15,6 +17,11 @@ function fixture(){
     if(sql.includes('FROM public.users'))return [{...worker,is_present:args[0]===worker.account}];
     if(sql.includes('INSERT INTO public.app_notifications')){notifications.push(args[0]);return [{id:4}];}
     if(sql.startsWith('UPDATE public.emergency_tasks')||sql.includes('INSERT INTO public.app_push_deliveries'))return [];
+    if(sql.startsWith('CREATE '))return [];
+    if(sql.startsWith('INSERT INTO dispatch_private.sensor_photos')){
+      assert.equal((await sharp(args[1]).metadata()).format,'jpeg');
+      return [{id:'photo-id'}];
+    }
     throw Error(sql);
   }};
   return {rows,notifications,act:(user,action,revision,fields={},id=null)=>
@@ -42,7 +49,45 @@ test('supervisor assigns present worker, worker starts and submits, only supervi
   assert.deepEqual(notifications,[worker.id]);
   await assert.rejects(act(boss,'claim',2,{},'YELLOW'),{status:403});
   assert.equal((await act(worker,'claim',2,{},'YELLOW')).history.at(-1).account,123);
-  assert.equal((await act(worker,'submit',3,{text:'完成'})).phase,'review');
+  assert.equal((await act(worker,'submit',3,{text:'完成',photo})).phase,'review');
   await assert.rejects(act(worker,'approve',4),{status:403});
   assert.equal((await act(boss,'approve',4)).phase,'done');
+});
+
+test('text and a decodable photo are both mandatory; lower levels never interrupt review',async()=>{
+  const {act,rows}=fixture();
+  const signal=(level,eventId=level)=>act(boss,'signal',null,{eventId,level});
+  await act(worker,'claim',1,{},'YELLOW');
+  for(const fields of [{text:'done'},{text:'   ',photo},{photo},{text:'ok',photo:'data:image/jpeg;base64,ZmFrZQ=='}]){
+    await assert.rejects(act(worker,'submit',2,fields),{status:400});
+  }
+  const flash=await signal('FLASHING_RED');
+  assert.equal(flash.level,'FLASHING_RED');
+  assert.equal((await signal('YELLOW')).revision,flash.revision);
+  const red=await signal('RED');
+  const review=await act(worker,'submit',red.revision,{text:' 完成 ',photo});
+  assert.equal(review.photoId,'photo-id');
+  assert.equal(review.draft,'完成');
+  assert(!JSON.stringify(rows).includes('base64'));
+  for(const level of ['YELLOW','FLASHING_RED','RED']){
+    const result=await signal(level,'repeat-'+level);
+    assert.equal(result.phase,'review');
+    assert.equal(result.revision,review.revision);
+    assert.equal(result.level,'RED');
+  }
+  const maintenance=await signal('MAINTENANCE');
+  assert.equal(maintenance.phase,'in_progress');
+  assert.equal(maintenance.photoId,'photo-id');
+  assert.equal(maintenance.worker.account,123);
+  assert.deepEqual(maintenance.orders.filter(o=>o.visible).map(o=>o.level),['MAINTENANCE']);
+  for(const level of ['YELLOW','FLASHING_RED','RED']){
+    assert.equal((await signal(level,'lower-'+level)).level,'MAINTENANCE');
+  }
+  const submitted=await act(worker,'submit',maintenance.revision,{text:'再次確認',photo});
+  await act(boss,'approve',submitted.revision);
+  const next=await signal('YELLOW','new-cycle');
+  assert.equal(next.level,'YELLOW');
+  assert.equal(next.photoId,null);
+  assert.equal(next.draft,'');
+  assert.equal(next.worker,null);
 });
