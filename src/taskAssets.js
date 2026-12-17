@@ -32,13 +32,16 @@ function floorOrder(asset) {
   return asset.floor_category==='UNDERGROUND'?-Math.abs(level):level;
 }
 
-export function decorateAssetTask(task,catalog) {
+const equipmentNameOrder=new Intl.Collator('zh-Hant',{numeric:true});
+
+export function decorateAssetTask(task,catalog,linksByOrder) {
   const facility=task.propertyId;
-  const direct=catalog.explicit.filter(link=>link.work_order_id===String(task.id));
+  const direct=linksByOrder ? linksByOrder.get(String(task.id)) || []
+    : catalog.explicit.filter(link=>link.work_order_id===String(task.id));
   const rule=!Array.isArray(task.routineAssetIds)&&catalog.rules.find(r=>r.facility_id===facility&&r.task_title===task.title);
   const ids=new Set(task.routineAssetIds || direct.map(link=>link.asset_id));
   const selection=catalog.assets.filter(a=>a.facility_id===facility&&(ids.size?ids.has(a.id):rule&&a.category_id===rule.category_id))
-    .sort((a,b)=>a.name.localeCompare(b.name,'zh-Hant',{numeric:true})||floorOrder(a)-floorOrder(b));
+    .sort((a,b)=>equipmentNameOrder.compare(a.name,b.name)||floorOrder(a)-floorOrder(b));
   if(!selection.length)return task;
   const floors=[...new Set(selection.slice().sort((a,b)=>floorOrder(a)-floorOrder(b)).map(a=>a.floor))];
   const base=String(task.description||'').split(COBIE_SECTION)[0].trimEnd();
@@ -58,8 +61,15 @@ export function decorateAssetTask(task,catalog) {
 }
 
 export async function hydrateAssetTasks(conn,tasks,catalog) {
+  if(!tasks.length)return [];
   const data=catalog||await readAssetCatalog(conn);
-  return tasks.map(task=>decorateAssetTask(task,data));
+  // Keep this index local to one revision. Writes still use the transaction's catalog.
+  const linksByOrder=new Map();
+  for(const link of data.explicit){
+    if(!linksByOrder.has(link.work_order_id))linksByOrder.set(link.work_order_id,[]);
+    linksByOrder.get(link.work_order_id).push(link);
+  }
+  return tasks.map(task=>decorateAssetTask(task,data,linksByOrder));
 }
 
 // Called only after work order insertion, so the FK is always valid.

@@ -48,7 +48,7 @@ function withoutFormData(task) {
   return { ...savedTask, dispatchTime:savedTask.dispatchTime??DEFAULT_DISPATCH_TIME, dueAt: taskDeadlineAt(savedTask) };
 }
 
-async function readTasks(conn) {
+async function readTasks(conn, visible) {
   const rows = (await readCache.rows(conn,'work_orders')).sort((a,b)=>Number(b.updated_at)-Number(a.updated_at));
   const tasks = (rows ?? []).flatMap((row) => {
     try {
@@ -58,7 +58,8 @@ async function readTasks(conn) {
       return [];
     }
   });
-  return hydrateAssetTasks(conn,tasks);
+  // Visibility depends only on the work order, never the appended COBie details.
+  return hydrateAssetTasks(conn,visible ? tasks.filter(visible) : tasks);
 }
 
 async function upsertTask(conn, task, catalog, completions, mutation) {
@@ -175,25 +176,29 @@ function isOverdueForApp(task, now = Date.now()) {
   return dueAt > 0 && dueAt < now && status !== 'done' && status !== 'unassigned' && !supervisorPending;
 }
 
-tasksRouter.get('/tasks', async (_req, res, next) => {
+tasksRouter.get('/tasks', async (req, res, next) => {
   try {
     const tasks = await withDb(readTasks);
-    res.set('Cache-Control', 'no-store');
-    res.json({ tasks, count: tasks.length });
+    const body = JSON.stringify({ tasks, count: tasks.length });
+    // Validate the complete, current response (including retention and equipment).
+    // A query parameter keeps cross-origin background GETs free of OPTIONS preflights.
+    const version = createHash('sha256').update(body).digest('base64url');
+    res.set({ 'Cache-Control': 'no-store', ETag: `"tasks-${version}"` });
+    if (req.query.known === version) return res.status(204).end();
+    res.type('json').send(body);
   } catch (err) { next(err); }
 });
 
 tasksRouter.get('/tasks/app', async (req, res, next) => {
   try {
     const today = taipeiDateKey();
-    const tasks = await withDb(readTasks);
     // Keep missed/older unfinished work orders visible as overdue. The daily
     // dispatch marker still controls normal tasks, while supervisors can review
     // every overdue task even if it was created before the daily App dispatch.
-    const appTasks = tasks.filter((task) => (
+    const appTasks = await withDb(conn => readTasks(conn, task => (
       (task.mobileDispatchDate && task.mobileDispatchDate <= today && isVisibleInApp(task))
       || isOverdueForApp(task)
-    ));
+    )));
     const response = JSON.stringify({
       tasks: appTasks,
       count: appTasks.length,

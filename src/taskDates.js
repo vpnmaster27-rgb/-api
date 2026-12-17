@@ -18,6 +18,10 @@ function dateKeyFromParts(parts) {
   return `${values.year}-${values.month}-${values.day}`;
 }
 
+const taipeiCalendar = new Intl.DateTimeFormat('en-CA', {
+  timeZone: TASK_TIME_ZONE, year: 'numeric', month: '2-digit', day: '2-digit',
+});
+
 export function taipeiDateKey(value = Date.now()) {
   if (value == null || value === '') return null;
   if (typeof value === 'string') {
@@ -26,12 +30,7 @@ export function taipeiDateKey(value = Date.now()) {
   }
   const date = new Date(value);
   if (!Number.isFinite(date.getTime())) return null;
-  return dateKeyFromParts(new Intl.DateTimeFormat('en-CA', {
-    timeZone: TASK_TIME_ZONE,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).formatToParts(date));
+  return dateKeyFromParts(taipeiCalendar.formatToParts(date));
 }
 
 export function taskStartDateKey(task) {

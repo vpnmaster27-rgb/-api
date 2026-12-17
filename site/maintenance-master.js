@@ -69,12 +69,13 @@
     const status=el('p','正在讀取主檔…'), toolbar=el('div',null,'mm-tools'), results=el('div',null,'table-wrap');
     status.setAttribute('role','status'); panel.append(toolbar,status,results); host.replaceChildren(panel);
     let catalog, routines, facility='', section='assets', search='';
+    const references=new Map();
     let sortIndex=view==='routines'?1:0, direction=1;
     const rowName=(type,row)=>type==='spaces'?row.source_name+(row.display_name!==row.source_name?' · '+row.display_name:''):
       type==='models'?row.manufacturer+' · '+row.model_number:row.name;
     function valueText(key,row) {
       if(refs[key]) {
-        const target=catalog[refs[key]].rows.find(r=>r.id===row[key]);
+        const target=references.get(refs[key]).get(row[key]);
         return target?rowName(refs[key],target):'';
       }
       return row[key]??'';
@@ -83,6 +84,12 @@
       try {
         [catalog,routines]=await Promise.all([request(base,'catalog'),view==='routines'?request(base,'routines'):[]]);
         if(!panel.isConnected)return;
+        references.clear();
+        for(const type of Object.values(refs)){
+          const index=new Map();
+          for(const row of catalog[type].rows) if(!index.has(row.id))index.set(row.id,row);
+          references.set(type,index);
+        }
         facility=facility||catalog.facilities.rows[0]?.id||'';
         renderTools(); list();
         if(notice) status.textContent=notice+'　'+status.textContent;

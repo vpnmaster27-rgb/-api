@@ -292,7 +292,8 @@
 
       if (!Array.isArray(payload.tasks)) throw new Error("任務 API 回應格式不正確");
       remoteTasks = new Map(payload.tasks.map((task) => [String(task.id), JSON.stringify(task)]));
-      db.workOrders = payload.tasks.map(normalizeWorkOrder);
+      remoteTasks.version = response.headers?.get?.("etag")?.match(/^(?:W\/)?"tasks-([\w-]{43})"$/)?.[1];
+      db.workOrders = payload.tasks;
       normalizeWorkspaceData(db);
       persistLocal();
       taskLastSyncedAt = Date.now();
@@ -320,19 +321,24 @@
     try {
       await pendingWrites;
       if (pendingWrites !== taskSyncQueue || taskRefreshBlocked()) return;
-      const response = await fetch(TASK_API, { cache: "no-store", signal: AbortSignal.timeout(20000) });
+      // Only a complete server snapshot has a version. Local edits invalidate it.
+      const known = remoteTasks.version;
+      const response = await fetch(known ? `${TASK_API}?known=${known}` : TASK_API, { cache: "no-store", signal: AbortSignal.timeout(20000) });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const payload = await response.json();
-      if (!Array.isArray(payload.tasks)) throw new Error("工單資料格式不正確");
+      const payload = known && response.status === 204 ? null : await response.json();
       if (pendingWrites !== taskSyncQueue || view !== state.view || sequence !== kanbanSyncSequence
-        || kanbanRefreshing || taskRefreshBlocked()) return;
+        || kanbanRefreshing || taskRefreshBlocked() || known !== remoteTasks.version) return;
+      if (known && response.status === 204) { taskLastSyncedAt = Date.now(); return; }
+      if (!Array.isArray(payload.tasks)) throw new Error("工單資料格式不正確");
       const latest = new Map(payload.tasks.map(task => [String(task.id), JSON.stringify(task)]));
+      latest.version = response.headers?.get?.("etag")?.match(/^(?:W\/)?"tasks-([\w-]{43})"$/)?.[1];
       const changed = latest.size !== remoteTasks.size || [...latest].some(([id,task]) => remoteTasks.get(id) !== task);
       taskLastSyncedAt = Date.now();
-      if (!changed) return;
+      if (!changed) { remoteTasks.version = latest.version; return; }
       remoteTasks = latest;
       // Replace the snapshot by ID; never append a second copy after a transfer.
-      db.workOrders = [...latest.values()].map(task => normalizeWorkOrder(JSON.parse(task)));
+      db.workOrders = latest.size === payload.tasks.length ? payload.tasks
+        : [...new Map(payload.tasks.map(task => [String(task.id), task])).values()];
       normalizeWorkspaceData(db);
       persistLocal();
       render();
@@ -346,8 +352,12 @@
     const expectedExistingIds = [...remoteTasks.keys()];
     const snapshot = db.workOrders.map(sharedTask);
     taskSyncQueue = taskSyncQueue.then(async () => {
-      const next = new Map(snapshot.map((task) => [String(task.id), JSON.stringify(task)]));
-      const changed = snapshot.filter((task) => remoteTasks.get(String(task.id)) !== JSON.stringify(task));
+      const next = new Map();
+      const changed = snapshot.filter(task => {
+        const id = String(task.id), json = JSON.stringify(task);
+        next.set(id, json);
+        return remoteTasks.get(id) !== json;
+      });
       const deletedIds = Array.from(remoteTasks.keys()).filter((id) => !next.has(id));
       if (!changed.length && !deletedIds.length) return;
       const response = await fetch(`${TASK_API}/sync`, {
@@ -529,6 +539,7 @@
       if (!result.task) throw new Error("後端沒有回傳更新後的工單");
       const saved = normalizeWorkOrder(result.task);
       db.workOrders = db.workOrders.map(order => order.id === woId ? saved : order);
+      remoteTasks.version = undefined;
       remoteTasks.set(String(woId), JSON.stringify(result.task));
       persistLocal();
       return saved;
@@ -550,6 +561,7 @@
     if (!response.ok) throw new Error(result.message || '任務轉移失敗');
     const task = normalizeWorkOrder(result.task);
     db.workOrders = db.workOrders.map((item) => item.id === woId ? task : item);
+    remoteTasks.version = undefined;
     remoteTasks.set(String(woId), JSON.stringify(result.task));
     persistLocal();
     return task;
@@ -766,23 +778,28 @@
     const main = $("#main");
     const wos = db.workOrders;
     const totalAll = wos.length;
-    const late = wos.filter((w) => slaState(w) === "late").length;
-    // 總工單與處理中預設不含已逾期，逾期數量另由「已逾期」卡呈現
-    const total = wos.filter((w) => slaState(w) !== "late").length;
-    const pending = wos.filter((w) => w.status === "pending").length;
-    const active = wos.filter((w) => (w.status === "progress" || w.status === "parts") && slaState(w) !== "late").length;
-    const parts = wos.filter((w) => w.status === "parts" && slaState(w) !== "late").length;
-    const done = wos.filter((w) => w.status === "done").length;
-    const warn = wos.filter((w) => slaState(w) === "warn").length;
+    const categoryCounts = new Map(), overdue = [];
+    let pending = 0, active = 0, parts = 0, done = 0, warn = 0;
+    for (const w of wos) {
+      const sla = slaState(w);
+      categoryCounts.set(w.category, (categoryCounts.get(w.category) || 0) + 1);
+      if (w.status === "pending") pending++;
+      if (w.status === "done") done++;
+      // 逾期仍列入待派工與類別統計，從總工單及處理中扣除。
+      if (sla === "late") { overdue.push(w); continue; }
+      if (sla === "warn") warn++;
+      if (w.status === "progress" || w.status === "parts") active++;
+      if (w.status === "parts") parts++;
+    }
+    const late = overdue.length, total = totalAll - late;
 
     const catDist = Object.keys(CATEGORIES).map((c) => ({
       c,
-      count: wos.filter((w) => w.category === c).length,
+      count: categoryCounts.get(c) || 0,
     })).filter((x) => x.count > 0).sort((a, b) => b.count - a.count);
     const maxCat = Math.max(1, ...catDist.map((x) => x.count));
 
-    const overdueOrders = wos
-      .filter((w) => slaState(w) === "late")
+    const overdueOrders = overdue
       .sort((a, b) => a.dueAt - b.dueAt)
       .slice(0, 6);
 
@@ -1034,11 +1051,22 @@
         renderWorkOrders();
       });
     });
-    $$("tr[data-wo]", main).forEach((tr) => {
-      tr.addEventListener("click", () => {
-        state.selectedWO = tr.dataset.wo;
-        renderWorkOrders();
-      });
+    // Keep the list and scroll position intact when only the selection changes.
+    const rows = $(".grid-2 table.data tbody", main);
+    const renderedOrders = db.workOrders;
+    const renderedDay = automationDateKey(Date.now());
+    rows.addEventListener("click", event => {
+      const tr = event.target.closest("tr[data-wo]");
+      if (!tr || !rows.contains(tr)) return;
+      state.selectedWO = tr.dataset.wo;
+      const selected = getWO(state.selectedWO);
+      const detail = $(".detail-panel", main);
+      if (!selected || !detail || renderedOrders !== db.workOrders || isMobile()
+        || renderedDay !== automationDateKey(Date.now())) return renderWorkOrders();
+      $("tr.selected", rows)?.classList.remove("selected");
+      tr.classList.add("selected");
+      detail.outerHTML = renderDetail(selected);
+      bindDetailActions(main, renderWorkOrders);
     });
     bindDetailActions(main, renderWorkOrders);
   }
@@ -1126,6 +1154,7 @@
           body:JSON.stringify({...sharedTask(wo),dispatchTime:time,clientModifiedAt:Date.now()})});
         const result=await response.json();
         if(!response.ok)throw Error(result.message||'儲存失敗，請重新整理後再試');
+        remoteTasks.version = undefined;
         Object.assign(wo,normalizeWorkOrder(result.task));remoteTasks.set(String(wo.id),JSON.stringify(sharedTask(wo)));persistLocal();
         toast('分派時間已儲存','success');refresh();
       }catch(error){toast(error.message,'error');}finally{dispatchButton.disabled=false;}
@@ -1278,7 +1307,8 @@
       // 讀取期間如有本機狀態變更，不使用較舊的回應覆蓋。
       if (pendingWrites !== taskSyncQueue) return;
       remoteTasks = new Map(payload.tasks.map(task => [String(task.id), JSON.stringify(task)]));
-      db.workOrders = payload.tasks.map(normalizeWorkOrder);
+      remoteTasks.version = response.headers?.get?.("etag")?.match(/^(?:W\/)?"tasks-([\w-]{43})"$/)?.[1];
+      db.workOrders = payload.tasks;
       normalizeWorkspaceData(db);
       persistLocal();
       taskLastSyncedAt = Date.now();
@@ -1310,9 +1340,6 @@
     const tomorrow = startOfDay(Date.now());
     tomorrow.setDate(tomorrow.getDate() + 1);
     const today = startOfDay(Date.now()).getTime();
-    const visibleOrders = db.workOrders.filter((wo) => kanbanStatus(wo) === "done"
-      ? Number(wo.completedAt) >= today && Number(wo.completedAt) < tomorrow.getTime()
-      : workOrderStartAt(wo) < tomorrow.getTime());
     const cols = [
       { key: "late", color: "var(--danger)" },
       { key: "pending", color: "#f59e0b" },
@@ -1320,10 +1347,18 @@
       { key: "parts", color: "#8b5cf6" },
       { key: "done", color: "#10b981" },
     ];
+    const byColumn = new Map(cols.map(c => [c.key, []]));
+    for (const wo of db.workOrders) {
+      const status = kanbanStatus(wo);
+      if (status === "done") {
+        if (Number(wo.completedAt) >= today && Number(wo.completedAt) < tomorrow.getTime()) byColumn.get("done").push(wo);
+      } else if (workOrderStartAt(wo) < tomorrow.getTime()) {
+        if (slaState(wo) === "late") byColumn.get("late").push(wo);
+        else if (status !== "late") byColumn.get(status)?.push(wo);
+      }
+    }
     const colHtml = cols.map((c) => {
-      const items = visibleOrders.filter((wo) => c.key === "late"
-        ? kanbanStatus(wo) !== "done" && slaState(wo) === "late"
-        : kanbanStatus(wo) === c.key && (c.key === "done" || slaState(wo) !== "late"));
+      const items = byColumn.get(c.key);
       if (c.key === "late") items.sort((a, b) => a.dueAt - b.dueAt);
       const cards = items.map((w) => {
         const tech = getTech(w.technicianId);
@@ -2039,7 +2074,8 @@
     if(group.kind==='routine')return group.title;
     const timestamp=group.createdAt;
     const date=timestamp==null?null:new Date(typeof timestamp==='string'&&/^\d+$/.test(timestamp)?Number(timestamp):timestamp);
-    const label=date&&!Number.isNaN(date.getTime())?date.toLocaleDateString('sv-SE',{timeZone:'Asia/Taipei'}):'未記錄建立日期';
+    const formatter=reportTaskTitle.formatter ??= new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Taipei'});
+    const label=date&&!Number.isNaN(date.getTime())?formatter.format(date):'未記錄建立日期';
     return `${label} ${group.title}`;
   }
   function formatWorkMinutes(value) {
@@ -2057,7 +2093,8 @@
   }
   function beaconTimestamp(value) {
     if (value == null || !Number.isFinite(new Date(value).getTime())) return "未記錄";
-    return new Date(value).toLocaleString("zh-TW", { timeZone: "Asia/Taipei", hour12: false, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    const formatter=beaconTimestamp.formatter ??= new Intl.DateTimeFormat("zh-TW", { timeZone: "Asia/Taipei", hour12: false, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    return formatter.format(new Date(value));
   }
   function beaconDuration(value) {
     if (value == null || !Number.isFinite(value) || value < 0) return "—";
@@ -2170,9 +2207,10 @@
   }
 
   function automationDateKey(value) {
-    const parts = new Intl.DateTimeFormat("en-CA", {
+    const formatter = automationDateKey.formatter ??= new Intl.DateTimeFormat("en-CA", {
       timeZone: "Asia/Taipei", year: "numeric", month: "2-digit", day: "2-digit",
-    }).formatToParts(value instanceof Date ? value : new Date(value));
+    });
+    const parts = formatter.formatToParts(value instanceof Date ? value : new Date(value));
     const date = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
     return `${date.year}-${date.month}-${date.day}`;
   }
