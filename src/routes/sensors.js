@@ -1,3 +1,4 @@
+import { stationEquipment, stationPoint } from '../taipeiBeacon.js';
 import { Router } from 'express';
 import { requireSession } from '../authSessions.js';
 import { withDispatchTransaction } from '../db.js';
@@ -20,7 +21,11 @@ sensorsRouter.get('/sensors/:equipment', async (req, res) => {
   )));
 });
 sensorsRouter.post('/sensors/:equipment/:sensor/:action', async (req, res, next) => {
-  if (req.params.equipment !== testEquipment) return res.status(404).json({ message: '找不到測試設備。' });
+  const { equipment, sensor, action } = req.params;
+  if (stationPoint(sensor)) {
+    if (equipment !== stationEquipment || !['submit','reject','approve'].includes(action))
+      return res.status(403).json({ message:'此操作不適用於車站工單。' });
+  } else if (equipment !== testEquipment) return res.status(404).json({ message:'找不到設備。' });
   try {
     const result = await withDispatchTransaction(conn => sensorAction(conn, req.params.sensor, req.params.action, req.body ?? {}, req.authUser));
     res.json(result);

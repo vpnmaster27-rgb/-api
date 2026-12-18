@@ -1,3 +1,4 @@
+import { stationPoint } from './taipeiBeacon.js';
 export const isBeaconTask = task => task?.sensorTest === true || Boolean(task?.sensorCase && task?.sensorId)
   || /^(?:【測試】)?烽火台/.test(String(task?.title || '')) || /^(?:【測試】)?烽火台/.test(String(task?.category || ''));
 
@@ -15,7 +16,7 @@ export function summarizeBeaconReports(tasks) {
     if (!task.sensorCase && task.id != null) {
       const id = `legacy:${task.id}`;
       legacy.set(id, { id, title: task.title || '烽火台歷史任務', equipmentId: task.equipmentId ?? null, sensorId: task.sensorId ?? null,
-        cycle: null, isTest: task.sensorTest === true || String(task.title || '').startsWith('【測試】'), historyAvailable: false,
+        cycle: null, isTest: task.sensorTest === true && !task.stationBeacon || String(task.title || '').startsWith('【測試】'), historyAvailable: false,
         receivedAt: null, initialLevel: null, approvedAt: null, durationMs: null, timeline: [] });
     }
     const equipmentId = String(task.equipmentId || '未記錄設備');
@@ -25,7 +26,7 @@ export function summarizeBeaconReports(tasks) {
       const cycle = Number(event.cycle), at = timestamp(event.at);
       if (!Number.isInteger(cycle) || cycle < 1 || at == null) continue;
       const key = JSON.stringify([equipmentId, sensorId, cycle]);
-      if (!groups.has(key)) groups.set(key, { equipmentId, sensorId, cycle, isTest: task.sensorTest === true, events: new Map() });
+      if (!groups.has(key)) groups.set(key, { equipmentId, sensorId, cycle, isTest: task.sensorTest === true && !task.stationBeacon, events: new Map() });
       const group = groups.get(key);
       group.events.set(JSON.stringify(event), { ...event, at });
     }
@@ -51,7 +52,7 @@ export function summarizeBeaconReports(tasks) {
     const receivedAt = first?.at ?? null;
     return {
       id, equipmentId: group.equipmentId, sensorId: group.sensorId, cycle: group.cycle, isTest: group.isTest,
-      title: `烽火台｜${group.equipmentId}｜${({ VOLTAGE: '電壓感測器', CURRENT: '電流感測器' })[group.sensorId] || group.sensorId}｜第 ${group.cycle} 次事件`,
+      title: `烽火台｜${group.equipmentId}｜${({ VOLTAGE: '電壓感測器', CURRENT: '電流感測器' })[group.sensorId] || stationPoint(group.sensorId) || group.sensorId}｜第 ${group.cycle} 次事件`,
       receivedAt, initialLevel: first?.to ?? null, approvedAt,
       durationMs: receivedAt != null && approvedAt != null && approvedAt >= receivedAt ? approvedAt - receivedAt : null,
       timeline,

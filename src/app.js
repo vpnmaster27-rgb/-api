@@ -11,13 +11,19 @@ import { emergenciesRouter } from './routes/emergencies.js';
 import { sensorsRouter } from './routes/sensors.js';
 import { workTimingRouter } from './routes/workTiming.js';
 import { createSensorDemoRouter } from './routes/sensorDemo.js';
-import { healthCheck } from './db.js';
+import { beaconReceiver } from './routes/taipeiBeacon.js';
+import { healthCheck, withDispatchTransaction } from './db.js';
 import { createMaintenanceRouter } from './routes/maintenanceMaster.js';
 
 export function createApp() {
   const app = express();
 
   app.disable('x-powered-by');
+  // Keep bursts from the notifier separate from App logins and polling.
+  app.post('/api/beacon/taipei/:token',
+    rateLimit({ windowMs: 60000, limit: 240, legacyHeaders: false }),
+    express.json({ limit: '16kb' }), beaconReceiver(withDispatchTransaction));
+
   // The current complete maintenance dataset is about 1 MB with COBie details.
   app.use(express.json({ limit: '2mb' }));
 

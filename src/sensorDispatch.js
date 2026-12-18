@@ -1,3 +1,4 @@
+import { stationEquipment, stationPoint } from './taipeiBeacon.js';
 import { repairError, changeRepairStatus } from './repairTasks.js';
 import { storeSensorPhoto } from './sensorPhotos.js';
 import { canAccessRole } from './roleAccess.js';
@@ -10,7 +11,7 @@ const levels = { YELLOW: '黃燈', FLASHING_RED: '閃紅燈', RED: '紅燈' };
 // Keep the three existing order IDs. Maintenance takes the red slot until cleared.
 const priority = ['YELLOW','FLASHING_RED','RED','MAINTENANCE'];
 const prefix = 'SENSOR-LIVE-TEST';
-const key = (sensor, level) => `${prefix}-${sensor}-${level}`;
+const key = (sensor, level) => `${stationPoint(sensor) ? 'SENSOR-TPE' : prefix}-${sensor}-${level}`;
 const initial = () => ({ cycle: 0, phase: 'idle', level: null, draft: '', history: [] });
 const sensorKeys = sensor => Object.keys(levels).map(level => key(sensor, level));
 const check = (passes, message, status = 409) => { if (!passes) repairError(status, message); };
@@ -49,10 +50,35 @@ export async function seedSensorDispatch(conn) {
   }
 }
 
-async function loadGroup(conn, sensor) {
-  check(Object.hasOwn(sensors, sensor), '找不到測試感測器。', 404);
+// Seed all three orders atomically on the first actual notification. The
+// INSERT trigger builds the standard App payload. save() publishes just one.
+async function createStationGroup(conn, sensor, at) {
+  const name = stationPoint(sensor);
+  const rows = await conn.query(`INSERT INTO public.emergency_tasks
+    (external_event_id,category,occurred_at,location,severity,description)
+    SELECT event_id, '烽火台', $2, $3, CASE WHEN event_id=$4 THEN 'YELLOW' ELSE 'RED' END, $5
+    FROM unnest($1::text[]) AS t(event_id)
+    RETURNING id,external_event_id,payload,revision`,
+    [sensorKeys(sensor), new Date(at), '台北車站｜'+name, key(sensor,'YELLOW'), '台北車站烽火台通知｜'+name]);
+  check(rows.length === 3, '車站工單初始化失敗。', 503);
+  for (const row of rows) {
+    const level = Object.keys(levels).find(l => key(sensor,l) === row.external_event_id);
+    Object.assign(row.payload, {
+      building:'台北車站', title:'【台北車站】烽火台'+levels[level]+'｜'+name, item:levels[level],
+      severity:level === 'FLASHING_RED' ? null : level, timeline:[],
+      // sensorTest is the legacy App protocol flag for the three-order workflow.
+      sensorTest:true, stationBeacon:true, equipmentId:stationEquipment, sensorId:sensor,
+      sensorLevel:level, sensorVisible:false, sensorCase:initial(),
+    });
+  }
+  return rows;
+}
+
+async function loadGroup(conn, sensor, initializeAt = null) {
+  check(Object.hasOwn(sensors, sensor) || stationPoint(sensor), '找不到感測器。', 404);
   const rows = await conn.query('SELECT id,payload,revision FROM public.emergency_tasks WHERE external_event_id=ANY($1::text[]) ORDER BY id FOR UPDATE', [sensorKeys(sensor)]);
-  check(rows.length === 3 && rows.every(row => row.payload.sensorTest === true), '測試工單尚未初始化。', 503);
+  if (!rows.length && initializeAt != null && stationPoint(sensor)) return createStationGroup(conn,sensor,initializeAt);
+  check(rows.length === 3 && rows.every(row => row.payload.sensorTest === true), '工單尚未初始化。', 503);
   return rows;
 }
 
@@ -60,7 +86,7 @@ function view(rows) {
   const first = rows[0];
   const { sensorId, sensorCase } = first.payload;
   return {
-    equipmentId: testEquipment, sensorId, revision: first.revision, ...sensorCase,
+    equipmentId: first.payload.equipmentId ?? testEquipment, sensorId, revision: first.revision, ...sensorCase,
     orders: rows.map(row => ({ id: row.payload.id, level: row.payload.sensorLevel,
       visible: row.payload.sensorVisible, status: row.payload.mobileStatus, account: row.payload.assignedToId })),
   };
@@ -75,12 +101,17 @@ async function save(conn, rows, state, now) {
     const redSlot = ['RED','MAINTENANCE'].includes(row.payload.sensorLevel);
     const sensorLevel = redSlot ? (level === 'MAINTENANCE' ? 'MAINTENANCE' : 'RED') : row.payload.sensorLevel;
     const visible = sensorLevel === level;
-    const notes = phase === 'review' ? '待主管覆核（測試）' : state.reviewNote ?? '';
+    const station = row.payload.stationBeacon;
+    const label = sensorLevel === 'RED' ? '紅燈' : station ? '保養燈（藍色）' : '維修燈';
+    const notes = phase === 'review' ? (station ? '待主管覆核' : '待主管覆核（測試）') : state.reviewNote ?? '';
     const payload = {
-      ...row.payload, ...(redSlot ? {
+      ...row.payload,
+      ...(station && {occurredAt:new Date(state.signalAt).toISOString()}),
+      ...(redSlot ? {
         sensorLevel, severity: sensorLevel === 'RED' ? 'RED' : null,
-        item: sensorLevel === 'RED' ? '紅燈' : '維修燈',
-        title: '【測試】烽火台' + (sensorLevel === 'RED' ? '紅燈' : '維修燈') + '｜' + sensors[row.payload.sensorId],
+        item: label,
+        title: (station ? '【台北車站】烽火台' : '【測試】烽火台') + label + '｜' +
+          (stationPoint(row.payload.sensorId) ?? sensors[row.payload.sensorId]),
       } : {}), status, mobileStatus: status, sensorVisible: visible, sensorCase: state,
       assignedTo: worker?.username ?? null, assignedToId: worker?.account ?? null,
       assignedBy: state.assignedBy ?? null, acceptedAt: state.acceptedAt ?? null,
@@ -95,6 +126,51 @@ async function save(conn, rows, state, now) {
   return view(rows);
 }
 
+async function applySignal(conn, rows, body) {
+  const {revision,orders,...state} = view(rows);
+  const now = Date.now();
+  check(priority.includes(body.level), 'level 必須是 YELLOW、FLASHING_RED、RED 或 MAINTENANCE。', 400);
+  check(typeof body.eventId === 'string' && /^[\w-]{1,80}$/.test(body.eventId), '請提供有效的 eventId。', 400);
+  const prior = state.history.find(event => event.eventId === body.eventId);
+  if (prior) {
+    check(prior.to === body.level, 'eventId 已用於不同燈號。');
+    return 'duplicate';
+  }
+  if (body.occurredAt != null && (body.occurredAt < state.signalAt || body.occurredAt <= state.completedAt))
+    return 'stale';
+  if (state.level && priority.indexOf(body.level) <= priority.indexOf(state.level)) {
+    // Deduplicate delayed retries even after approval without invalidating an open form.
+    const ignored = { type:'ignored', at:now, cycle:state.cycle, eventId:body.eventId, to:body.level };
+    await conn.query(`UPDATE public.emergency_tasks SET payload=jsonb_insert(payload,
+      '{sensorCase,history,-1}', $2::jsonb, true) WHERE id=ANY($1::uuid[])`,
+      [rows.map(row=>row.id),JSON.stringify(ignored)]);
+    return 'ignored_priority';
+  }
+  if (!state.level) {
+    Object.assign(state, initial(), {
+      history: state.history, cycle: state.cycle + 1, startedAt: now, worker: null,
+      photoId: null, assignedBy: null, acceptedAt: null, completedAt: null, reviewNote: '',
+      phase: 'awaiting_assignment',
+    });
+  } else if (state.level !== body.level && state.phase === 'review') {
+    state.phase = 'in_progress';
+    state.reviewNote = '燈號已變更，請重新送審。';
+  }
+  const origin = body.occurredAt == null ? {} : {occurredAt:body.occurredAt,source:body.source};
+  if (body.occurredAt != null) state.signalAt = body.occurredAt;
+  state.history.push({ type:'signal', at:now, cycle:state.cycle, eventId:body.eventId, from:state.level, to:body.level, ...origin });
+  state.level = body.level;
+  await save(conn, rows, state, now);
+  return 'applied';
+}
+
+// No employee session or simulated supervisor. The receiver can only signal.
+export async function receiveStationSignal(conn, event) {
+  check(stationPoint(event.sensor), '找不到車站點位。', 400);
+  const rows = await loadGroup(conn, event.sensor, event.occurredAt);
+  return applySignal(conn, rows, event);
+}
+
 export async function sensorAction(conn, sensor, action, body, operator, presentedOrder = null) {
   const reviewing = action === 'approve' || action === 'reject';
   const appCommand = (presentedOrder != null && ['claim','assign'].includes(action)) || action === 'submit' || reviewing;
@@ -107,33 +183,9 @@ export async function sensorAction(conn, sensor, action, body, operator, present
   const record = (type, detail = {}) => state.history.push({ type, at: now, cycle: state.cycle, ...detail });
 
   if (action === 'signal') {
-    check(priority.includes(body.level), 'level 必須是 YELLOW、FLASHING_RED、RED 或 MAINTENANCE。', 400);
-    check(typeof body.eventId === 'string' && /^[\w-]{1,80}$/.test(body.eventId), '請提供有效的 eventId。', 400);
-    const prior = state.history.find(event => event.eventId === body.eventId);
-    if (prior) {
-      check(prior.to === body.level, 'eventId 已用於不同燈號。');
-      return view(rows);
-    }
-    if (state.level && priority.indexOf(body.level) <= priority.indexOf(state.level)) {
-      // Deduplicate delayed retries even after approval without invalidating an open form.
-      const ignored = { type:'ignored', at:now, cycle:state.cycle, eventId:body.eventId, to:body.level };
-      await conn.query(`UPDATE public.emergency_tasks SET payload=jsonb_insert(payload,
-        '{sensorCase,history,-1}', $2::jsonb, true) WHERE id=ANY($1::uuid[])`,
-        [rows.map(row=>row.id),JSON.stringify(ignored)]);
-      return view(rows);
-    }
-    if (!state.level) {
-      Object.assign(state, initial(), {
-        history: state.history, cycle: state.cycle + 1, startedAt: now, worker: null,
-        photoId: null, assignedBy: null, acceptedAt: null, completedAt: null, reviewNote: '',
-        phase: 'awaiting_assignment',
-      });
-    } else if (state.level !== body.level && state.phase === 'review') {
-      state.phase = 'in_progress';
-      state.reviewNote = '燈號已變更，請重新送審。';
-    }
-    record('signal', { eventId: body.eventId, from: state.level, to: body.level });
-    state.level = body.level;
+    check(!stationPoint(sensor), '請使用車站通知端點。', 403);
+    await applySignal(conn, rows, {level:body.level,eventId:body.eventId});
+    return view(rows);
   } else {
     check(body.revision === revision, '工單版本已更新，請重新取得 revision。');
     if (presentedOrder) check(orders.some(order => order.id === presentedOrder && order.visible), '這張工單已隱藏，請重新整理。');
@@ -193,7 +245,7 @@ export async function sensorAction(conn, sensor, action, body, operator, present
   const result = await save(conn, rows, state, now);
   if (action === 'assign') {
     const active = rows.find(row => row.payload.sensorVisible);
-    await queueUserNotification(conn, notifyId, '烽火台測試派工', active.payload.title, active.payload.id);
+    await queueUserNotification(conn, notifyId, active.payload.stationBeacon ? '烽火台派工' : '烽火台測試派工', active.payload.title, active.payload.id);
   }
   return appSensorState(result, operator);
 }
@@ -201,6 +253,16 @@ export async function sensorAction(conn, sensor, action, body, operator, present
 export async function sensorOverview(conn) {
   const results = [];
   for (const sensor of Object.keys(sensors)) results.push(view(await loadGroup(conn, sensor)));
-  return { equipmentId: testEquipment, sensors: results, activeLights: results.filter(item => item.level)
+  // Existing Android builds read completed incidents through this endpoint.
+  // Include one history per station point, never the in-progress draft.
+  const completed = await conn.query(`SELECT payload->>'sensorId' AS sensor,
+    payload#>'{sensorCase,history}' AS history FROM public.emergency_tasks
+    WHERE payload->>'stationBeacon'='true' AND payload->>'sensorLevel'='YELLOW'
+    AND payload#>'{sensorCase,history}' @> '[{"type":"clear"}]'::jsonb`);
+  const records = completed.map(({sensor,history}) => {
+    const closed = new Set(history.filter(e=>e.type==='clear').map(e=>e.cycle));
+    return {equipmentId:stationEquipment, sensorId:sensor, history:history.filter(e=>closed.has(e.cycle))};
+  });
+  return { equipmentId: testEquipment, sensors: [...results,...records], activeLights: results.filter(item => item.level)
     .map(({ sensorId, level }) => ({ sensorId, level })) };
 }
