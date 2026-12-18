@@ -17,6 +17,8 @@ const lights = new Map([
   ['yellow','YELLOW'], ['flashRed','FLASHING_RED'], ['red','RED'], ['maintenance','MAINTENANCE'],
 ]);
 
+export const stationLevel = light => lights.get(light);
+
 export function parseBeaconEvent(body) {
   if (body?.site !== '台北車站' || typeof body.to !== 'string' || !body.to)
     return {error:'invalid_event'};

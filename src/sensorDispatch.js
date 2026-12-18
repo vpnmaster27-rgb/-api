@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import { clearStationLamp } from './stationControl.js';
 import { stationEquipment, stationPoint } from './taipeiBeacon.js';
 import { repairError, changeRepairStatus } from './repairTasks.js';
 import { storeSensorPhoto } from './sensorPhotos.js';
@@ -140,7 +142,7 @@ async function applySignal(conn, rows, body) {
     return 'stale';
   if (state.level && priority.indexOf(body.level) <= priority.indexOf(state.level)) {
     // Deduplicate delayed retries even after approval without invalidating an open form.
-    const ignored = { type:'ignored', at:now, cycle:state.cycle, eventId:body.eventId, to:body.level };
+    const ignored = { type:'ignored', occurredAt:body.occurredAt, at:now, cycle:state.cycle, eventId:body.eventId, to:body.level };
     await conn.query(`UPDATE public.emergency_tasks SET payload=jsonb_insert(payload,
       '{sensorCase,history,-1}', $2::jsonb, true) WHERE id=ANY($1::uuid[])`,
       [rows.map(row=>row.id),JSON.stringify(ignored)]);
@@ -157,7 +159,10 @@ async function applySignal(conn, rows, body) {
     state.reviewNote = '燈號已變更，請重新送審。';
   }
   const origin = body.occurredAt == null ? {} : {occurredAt:body.occurredAt,source:body.source};
-  if (body.occurredAt != null) state.signalAt = body.occurredAt;
+  if (body.occurredAt != null) {
+    state.signalAt = body.occurredAt;
+    for (const row of rows) delete row.payload.stationReview;
+  }
   state.history.push({ type:'signal', at:now, cycle:state.cycle, eventId:body.eventId, from:state.level, to:body.level, ...origin });
   state.level = body.level;
   await save(conn, rows, state, now);
@@ -171,6 +176,61 @@ export async function receiveStationSignal(conn, event) {
   return applySignal(conn, rows, event);
 }
 
+// Reserve a single hidden row briefly. No database connection or global
+// dispatch lock is held while the remote site is processing a control call.
+const liveReservation = rows => rows.find(row => row.payload.stationReview?.until > Date.now());
+export async function approveStation(transaction, sensor, body, operator, clear = clearStationLamp) {
+  check(canHandleSensor(operator) && operator.supervisor === true, '只有主管可覆核。', 403);
+  check(stationPoint(sensor), '找不到車站點位。', 404);
+  const id = randomUUID();
+  const reserved = await transaction(async conn => {
+    const rows = await loadGroup(conn, sensor);
+    const {phase, draft, photoId, history, cycle, level, signalAt} = view(rows);
+    check(rows.every(r => r.payload.stationBeacon && r.payload.sensorId === sensor &&
+      r.payload.equipmentId === stationEquipment && r.revision === body.revision),
+      '工單版本已更新，請重新整理。');
+    check(phase === 'review' && level, '目前沒有可覆核的工單。');
+    check(photoId && draft?.trim(), '請先退回補齊照片及文字說明。');
+    check(!liveReservation(rows), '此點位正在消燈，請稍後重新整理。', 422);
+    const target = rows.find(row => !row.payload.sensorVisible);
+    check(target && rows.filter(row=>row.payload.sensorVisible).length === 1, '請確認目前的工單狀態。');
+    // Priority can keep the order red while the station has already dropped
+    // to yellow. Compare the live lamp with the most recent received change.
+    const latest = history.filter(e => e.cycle === cycle && e.occurredAt && ['ignored','signal'].includes(e.type))
+      .reduce((prev,e) => e.occurredAt >= prev.occurredAt ? e : prev, {to:level,occurredAt:signalAt});
+    await conn.query("UPDATE public.emergency_tasks SET payload=jsonb_set(payload,'{stationReview}',$2::jsonb) WHERE id=$1",
+      [target.id, JSON.stringify({id, until:Date.now()+30000})]);
+    return {rowId:target.id, cycle, historySize:history.length, level:latest.to, occurredAt:latest.occurredAt};
+  });
+  try {
+    const verified = await clear({sensor, level:reserved.level, occurredAt:reserved.occurredAt});
+    check(verified?.lamp === 'green' && Number.isFinite(verified.verifiedAt), '尚未確認烽火台轉綠。', 422);
+    return await transaction(async conn => {
+      const rows = await loadGroup(conn, sensor);
+      const {revision, orders, ...state} = view(rows);
+      check(revision === body.revision && state.phase === 'review' && state.cycle === reserved.cycle &&
+        liveReservation(rows)?.payload.stationReview.id === id, '工單狀態已改變，請重新整理。');
+      // Even a lower-priority notification can be a new alarm if it arrived
+      // after the green read-back. Such events do not increment revision.
+      check(!state.history.slice(reserved.historySize).some(e => e.at >= verified.verifiedAt),
+        '覆核時收到新的燈號，請重新確認。', 422);
+      const now = Date.now();
+      for (const row of rows) delete row.payload.stationReview;
+      state.history.push({type:'clear', at:now, cycle:state.cycle, level:state.level, sensorId:sensor,
+        by:operator.username, simulated:false, lamp:'green', verifiedAt:verified.verifiedAt, actions:verified.actions});
+      state.phase = 'done';
+      state.completedAt = now;
+      state.level = null;
+      return appSensorState(await save(conn, rows, state, now), operator);
+    });
+  } catch (error) {
+    // A crashed worker's reservation also expires on its own.
+    await transaction(conn => conn.query("UPDATE public.emergency_tasks SET payload=payload-'stationReview' WHERE id=$1 AND payload#>>'{stationReview,id}'=$2",
+      [reserved.rowId,id])).catch(() => {});
+    throw error;
+  }
+}
+
 export async function sensorAction(conn, sensor, action, body, operator, presentedOrder = null) {
   const reviewing = action === 'approve' || action === 'reject';
   const appCommand = (presentedOrder != null && ['claim','assign'].includes(action)) || action === 'submit' || reviewing;
@@ -178,6 +238,10 @@ export async function sensorAction(conn, sensor, action, body, operator, present
   if (reviewing || action === 'assign') check(operator.supervisor === true, '只有主管可指派或覆核。', 403);
   let notifyId = operator.id;
   const rows = await loadGroup(conn, sensor);
+  if (stationPoint(sensor) && reviewing) {
+    check(action !== 'approve', '車站覆核須先確認烽火台燈號。', 422);
+    check(!liveReservation(rows), '此點位正在消燈，請稍後重新整理。', 422);
+  }
   const { revision, orders, ...state } = view(rows);
   const now = Date.now();
   const record = (type, detail = {}) => state.history.push({ type, at: now, cycle: state.cycle, ...detail });
