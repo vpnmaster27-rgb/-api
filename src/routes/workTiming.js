@@ -148,15 +148,19 @@ workTimingRouter.get('/reports/task-durations',async(_req,res,next)=>{
       for(const row of emergencies)catalog.push(row.payload);
       for(const row of repairs){try{catalog.push(typeof row.payload==='string'?JSON.parse(row.payload):row.payload);}catch{/* Ignore unreadable historical payloads. */}}
       const records=await readCache.rows(conn,'task_work_times');
-      const beaconTasks=catalog.filter(isBeaconTask);
+      // Only emergency sensor orders own lamp histories. Free-text titles on
+      // normal orders, including repairs of beacon equipment, are not signals.
+      const beaconTasks=emergencies.map(row=>row.payload).filter(isBeaconTask);
+      const knownIds=new Set(catalog.map(task=>String(task.id)));
       const beaconIds=new Set(beaconTasks.map(task=>String(task.id)));
       for(const record of records){
-        if(record.task_id!=null&&!beaconIds.has(String(record.task_id))&&isBeaconTask({title:record.task_title})){
+        if(record.task_id!=null && !knownIds.has(String(record.task_id)) && !beaconIds.has(String(record.task_id))
+          && isBeaconTask({id:record.task_id,title:record.task_title})){
           beaconTasks.push({id:record.task_id,title:record.task_title});beaconIds.add(String(record.task_id));
         }
       }
       return {
-        groups:summarizeTiming(catalog.filter(task=>!isBeaconTask(task)),people,records.filter(record=>!beaconIds.has(String(record.task_id)))),
+        groups:summarizeTiming(catalog.filter(task=>!beaconIds.has(String(task.id))),people,records.filter(record=>!beaconIds.has(String(record.task_id)))),
         beaconReports:summarizeBeaconReports(beaconTasks),
       };
     });

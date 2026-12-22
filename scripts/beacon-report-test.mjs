@@ -32,6 +32,10 @@ assert.equal(finished.timeline.at(-1).reviewer,'主管乙');
 assert.equal(pending.approvedAt,null);assert.equal(pending.durationMs,null);
 assert(!JSON.stringify(reports).includes('Private'),'drafts and rejection notes are not exposed');
 assert.equal(isBeaconTask({title:'普通叫修'}),false);
+assert.equal(isBeaconTask({title:'烽火台電源維修'}),false);
+assert.equal(isBeaconTask({title:'烽火台紅燈｜檢查',source:'partner'}),false);
+assert.equal(isBeaconTask({title:'烽火台紅燈｜檢查',id:'manual-123'}),false);
+assert.equal(isBeaconTask({title:'【台北車站】烽火台黃燈｜歷史任務'}),true);
 const old=summarizeBeaconReports([{id:'old',title:'【測試】烽火台黃燈｜舊資料'}])[0];
 assert.equal(old.historyAvailable,false);assert.equal(old.durationMs,null);
 const missing=summarizeBeaconReports([{...tasks[0],sensorCase:{history:[event('signal',0,{from:'RED',to:'YELLOW'}),event('clear',1000,{level:'YELLOW'})]}}])[0];
@@ -42,7 +46,7 @@ const otherEquipment=summarizeBeaconReports([...tasks,{...tasks[0],equipmentId:'
 const fixtures=sql=>{
   if(sql.includes('FROM public.users'))return [];
   if(sql.includes('FROM public.work_orders'))return [{payload:JSON.stringify({id:'routine',title:'保養',cycle:'月'})}];
-  if(sql.includes('FROM public.repair_tasks'))return [];
+  if(sql.includes('FROM public.repair_tasks'))return [{payload:{id:'repair-123',title:'烽火台電源維修'}}];
   if(sql.includes('FROM public.emergency_tasks'))return tasks.map(payload=>({payload}));
   if(sql.includes('FROM public.task_work_times'))return [
     {task_id:'sensor-0',task_title:'烽火台',task_kind:'nonroutine',account:1,employee_name:'人員',started_at:start,completed_at:start+70000,status:'done'},
@@ -66,7 +70,7 @@ let data;
 try{
   const response=await fetch(`http://127.0.0.1:${server.address().port}/api/reports/task-durations`);
   assert.equal(response.status,200);data=await response.json();assert.equal(data.beaconReports.length,3);
-  assert.deepEqual(data.groups.map(group=>group.title),['保養'],'sensor tasks are excluded from ordinary report groups');
+  assert.deepEqual(data.groups.map(group=>group.title).sort(),['保養','烽火台電源維修'].sort(),'sensor tasks are excluded from ordinary report groups');
   const again=await (await fetch(response.url)).json();
   assert.deepEqual(again.groups,data.groups);
   assert.deepEqual(again.beaconReports,data.beaconReports);

@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import { once } from 'node:events';
 
 const { createApp } = await import('./app.js');
 const { shutdown, healthCheck } = await import('./db.js');
@@ -18,14 +19,26 @@ try {
 }
 
 const app = createApp();
+// Each worker runs immediately. Only the process that owns the port may start them.
+let server;
+try {
+  server = app.listen(PORT, '0.0.0.0');
+  await once(server, 'listening');
+} catch (error) {
+  if (error.code === 'EADDRINUSE') {
+    console.error(`[dispatch-api] 連接埠 ${PORT} 已被使用。若派工 API 已開啟，請保留原視窗，不必重複啟動。`);
+  } else {
+    console.error('[dispatch-api] 無法啟動服務', error.message);
+  }
+  await shutdown();
+  process.exit(1);
+}
+console.log(`[dispatch-api] 已啟動，健康檢查 http://localhost:${server.address().port}/api/health`);
+
 const stopDailyTaskDispatch = startDailyTaskDispatch();
 const stopRosterRotationWatch = startRosterRotationWatch();
 const stopPushNotifications = startPushNotifications();
 const stopTaskLogSync = startTaskLogSync();
-
-const server = app.listen(PORT, '0.0.0.0', () => {
-  console.log(`[dispatch-api] 已在 0.0.0.0:${PORT} 啟動`);
-});
 
 async function stop(signal) {
   console.log(`\n[dispatch-api] 收到 ${signal}，正在關閉…`);

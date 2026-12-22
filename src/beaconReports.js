@@ -1,6 +1,11 @@
 import { stationPoint } from './taipeiBeacon.js';
-export const isBeaconTask = task => task?.sensorTest === true || Boolean(task?.sensorCase && task?.sensorId)
-  || /^(?:【測試】)?烽火台/.test(String(task?.title || '')) || /^(?:【測試】)?烽火台/.test(String(task?.category || ''));
+// Old lamp orders may have only a generated title. A free-form title or
+// category mentioning the equipment is insufficient to classify a repair.
+export function isBeaconTask(task) {
+  if (task?.sensorTest === true || (task?.sensorCase && task?.sensorId)) return true;
+  if (['manual','partner'].includes(task?.source) || /^(?:manual|repair)-/.test(String(task?.id))) return false;
+  return /^(?:【測試】|【台北車站】)?烽火台(?:黃燈|紅燈|閃紅燈|維修燈|保養燈)/.test(task?.title || '');
+}
 
 const timestamp = value => {
   if (value == null || value === '') return null;

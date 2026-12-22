@@ -67,6 +67,8 @@ async function upsertTask(conn, task, catalog, completions, mutation) {
   let savedTask = withoutFormData(task);
   const [existing] = await conn.query('SELECT payload FROM public.work_orders WHERE id=$1', [String(task.id)]);
   const previous = existing ? JSON.parse(existing.payload) : null;
+  // Preserve explicit facility identities on updates from older Web clients.
+  if(previous?.propertyId&&!savedTask.propertyId)savedTask.propertyId=previous.propertyId;
   // Older installed Apps do not send this new setting; preserve the DB value.
   if(task.dispatchTime==null&&previous?.dispatchTime)savedTask.dispatchTime=previous.dispatchTime;
   if(previous?.mobileDispatchDate)savedTask.dispatchTime=previous.dispatchTime??DEFAULT_DISPATCH_TIME;
@@ -103,7 +105,7 @@ async function upsertTask(conn, task, catalog, completions, mutation) {
   // Compare device times for normal edits, while assignment fields remain
   // controlled by the transfer and dispatch flows.
   if (previous?.transferredAt && mutation) {
-    for (const key of ['technicianId','technicianName','assignedTo','assignedToId','assignedAccount','assignedBy','transferredAt','transferredFrom','assignmentSource','assignedSupervisor','unassignedReason']) {
+    for (const key of ['technicianId','technicianName','assignedTo','assignedToId','assignedAccount','assignedBy','transferredAt','transferCount','transferredFrom','assignmentSource','assignedSupervisor','unassignedReason']) {
       if (previous[key] === undefined) delete savedTask[key];
       else savedTask[key] = previous[key];
     }
@@ -304,7 +306,7 @@ tasksRouter.post('/tasks/:id/transfer', async (req, res, next) => {
       const task = stampTask(withoutFormData({ ...previous,
         technicianId: Number(person.id), technicianName: person.username,
         assignedTo: person.username, assignedToId: Number(person.account), assignedAccount: Number(person.account),
-        assignedBy: actor, transferredAt: time, transferredFrom: from,
+        assignedBy: actor, transferredAt: time, transferredFrom: from,transferCount:(previous.transferCount||0)+1,
         assignmentSource: 'manual', assignedSupervisor: person.supervisor === true, unassignedReason: null,
         status: 'progress', mobileStatus: 'todo', acceptedAt: null, completedAt: null, companions: [],
         mobileDispatchDate: previous.mobileDispatchDate || taipeiDateKey(),

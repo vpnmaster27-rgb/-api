@@ -6,11 +6,11 @@ window.EmergencyPanel={mount(main,{apiBase}){
   const sensorLevels={YELLOW:'黃燈',FLASHING_RED:'閃紅燈',RED:'紅燈',MAINTENANCE:'維修燈'};
   function renderSensors(){
     if(!sensorTasks.length)return '';
-    return `<section aria-label="烽火台測試工單"><h3>烽火台測試工單</h3>
+    return `<section aria-label="烽火台工單"><h3>烽火台工單</h3>
       ${sensorTasks.map(task=>`<article class="card card-body" style="margin-bottom:16px">
         <h4>${e(task.title)}</h4>
         <p>設備：${e(task.equipmentId)} · 異常等級：${e(sensorLevels[task.level])}</p>
-        <p>狀態：${e(task.phase==='review'?'待主管覆核':labels[task.status])} · 處理人：${task.assigned?'測試帳號':'未分派'}</p>
+        <p>狀態：${e(task.phase==='review'?'待主管覆核':labels[task.status])} · 處理人：${task.assigned?'已指派':'未分派'}</p>
         <details><summary>燈號歷程</summary>${task.signals.map(signal=>`<p>${e(new Date(signal.at).toLocaleString())}
           ${e(sensorLevels[signal.from]||'未亮燈')} → ${e(sensorLevels[signal.to])}</p>`).join('')}</details>
       </article>`).join('')}</section>`;
@@ -28,7 +28,7 @@ window.EmergencyPanel={mount(main,{apiBase}){
     const shown=tasks.filter(task=>(task.mobileStatus||task.status)===filter);
     main.innerHTML=`<section><div class="view-head"><div><h2>緊急異常任務</h2><p>目前操作身分：系統管理員</p></div></div>
       <div class="toolbar">${Object.entries(labels).map(([key,label])=>`<button class="btn ${filter===key?'btn-primary':'btn-ghost'}" data-filter="${key}">${label}（${tasks.filter(t=>(t.mobileStatus||t.status)===key).length}）</button>`).join('')}<button class="btn btn-ghost" id="emergency-refresh">重新整理</button></div>
-      <p role="alert">${e(error)}</p>${renderSensors()}${shown.length?shown.map(task=>`<article class="card card-body" style="margin-bottom:16px"><h3>${e(task.title)}</h3><p>${e(task.severity)} · ${e(task.location)} · ${e(labels[task.mobileStatus||task.status])}</p>
+      <p role="alert">${e(error)}</p>${renderSensors()}${shown.length?shown.map(task=>`<article class="card card-body" style="margin-bottom:16px"><h3>${e(task.title)}</h3><p>${e(task.location)} · ${e(labels[task.mobileStatus||task.status])}</p>
       <p>事件：${e(task.externalEventId)} · 處理人：${e(task.assignedTo||'尚未接取')}</p><p style="white-space:pre-wrap">${e(task.description)}</p>
       ${(task.images||[]).filter(url=>/^https?:\/\//i.test(url)).map(url=>`<img src="${e(url)}" alt="現場照片" loading="lazy" style="max-width:240px;max-height:200px">`).join('')}
       ${task.status!=='done'?`<div class="toolbar"><select aria-label="出勤處理人" data-target="${e(task.id)}"><option value="">選擇出勤人員</option>${people.filter(p=>p.isPresent&&String(p.account)!==String(task.assignedToId)).map(p=>`<option value="${e(p.account)}">${e(p.username)}（${e(p.account)}）</option>`).join('')}</select><button class="btn btn-primary" data-transfer="${e(task.id)}" ${busy?'disabled':''}>${task.assignedToId==null?'分派':'轉派'}</button></div>`:''}

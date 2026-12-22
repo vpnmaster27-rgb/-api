@@ -38,6 +38,11 @@ export function createIncrementalLogSync({database=withDb,append=appendTaskLog,r
           const rows=await conn.query(`SELECT payload,updated_at FROM public.${source} WHERE id::text=ANY($1::text[]) OR payload::jsonb->>'id'=ANY($1::text[])`,[missing]);
           for(const row of rows){const task=parse(row.payload);catalog.set(String(task.id),{...task,logUpdatedAt:Number(row.updated_at)});}
         }
+        const manual=missing.filter(id=>id.startsWith('manual-'));
+        if(manual.length){
+          const rows=await conn.query("SELECT payload FROM public.manual_emergencies WHERE payload->>'id'=ANY($1::text[])",[manual]);
+          for(const row of rows)catalog.set(row.payload.id,row.payload);
+        }
         return {next,records,tasks:[...catalog.values()]};
       });
       const catalog=new Map(result.tasks.map(task=>[String(task.id),task])),timed=new Set();

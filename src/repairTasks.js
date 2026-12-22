@@ -26,6 +26,7 @@ export function transferRepair(task, person, actor, now = Date.now()) {
   const segment = task.acceptedAt ? { account: task.assignedToId, name: task.assignedTo, startedAt: task.acceptedAt, endedAt: now, pausedMs: stopped.pausedMs } : null;
   // Same handoff rule as maintenance: the new assignee starts at 待接取.
   return { ...task, assignedToId: Number(person.account), assignedTo: person.username,
+    transferCount:(task.transferCount||0)+1,
     transferredFrom: task.assignedTo, transferredAt: now, transferredBy: actor.username,
     status: 'todo', mobileStatus: 'todo', acceptedAt: null, completedAt: null,
     timingId: null, pausedAt: null, pausedMs: 0,

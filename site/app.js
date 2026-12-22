@@ -164,7 +164,7 @@
   let db = load();
   const state = {
     view: "dashboard",
-    selectedPropertyId: seedProperties[0].id,
+    selectedPropertyId: '',
     filter: {
       q: "",
       category: "all",
@@ -237,11 +237,11 @@
   }
 
   function normalizeWorkOrder(order) {
-    const normalized = { ...order, dispatchTime:order.dispatchTime||"08:00", propertyId: order.routineFacilityId || "p7", propertyName: order.routineFacilityName || "摩天大樓" };
+    const normalized = { ...order, dispatchTime:order.dispatchTime||"08:00", propertyId: order.routineFacilityId || order.propertyId || order.facilityId || (!order.building || order.building==="摩天大樓"?"p7":""), propertyName: order.routineFacilityName || order.propertyName || order.building || order.property || "" };
     normalized.dueAt = taskDeadlineAt(order);
     delete normalized.vendorId;
     delete normalized.vendorName;
-    if (normalized.property) normalized.property = "摩天大樓";
+    if (normalized.property) normalized.property = normalized.propertyName;
     return normalized;
   }
 
@@ -308,7 +308,7 @@
   }
 
   function taskRefreshBlocked() {
-    return document.visibilityState === "hidden" || !$("#main") || ["rules","buildingMaster","routineOverview"].includes(state.view)
+    return document.visibilityState === "hidden" || !$("#main") || ["rules","operations","buildingMaster","routineOverview"].includes(state.view)
       || Boolean(document.querySelector(".modal-backdrop, .sheet-backdrop"))
       || Boolean(document.activeElement?.matches("input, textarea, select, [contenteditable='true']"));
   }
@@ -416,6 +416,7 @@
       db.technicians.some((t) => t.id === id && t.name === user.username);
   }
   const getProperty = (id) => db.properties.find((p) => p.id === id);
+  const siteOrders = () => db.workOrders.filter(w => !state.selectedPropertyId || w.propertyId===state.selectedPropertyId);
   const getWO = (id) => db.workOrders.find((w) => w.id === id);
   const catLabel = (c) => (CATEGORIES[c] ? CATEGORIES[c].label : c);
   const statusLabel = (s) => (STATUS[s] ? STATUS[s].label : s);
@@ -496,7 +497,7 @@
       item: data.item,
       notes: data.notes || "",
       photo: data.photo || "",
-      building: "摩天大樓",
+      building: getProperty(data.propertyId)?.name || "",
       startAt: data.startAt,
       timeline: [{ time: Date.now(), text: data.caseType === "emergency" ? "受理緊急通報，建立工單" : "受理報修，建立工單" }],
     };
@@ -632,6 +633,7 @@
     { id: "kanban", label: "派工看板", ico: "🗂️" },
     { id: "schedule", label: "行事曆", ico: "📅" },
     { id: "technicians", label: "人員名冊", ico: "👷" },
+    { id: "operations", label: "營運管理", ico: "📊" },
     { id: "buildingMaster", label: "大樓主檔", ico: "🏢" },
     { id: "routineOverview", label: "例行任務總覽", ico: "🛠️" },
     { id: "reports", label: "報表", ico: "📈" },
@@ -642,7 +644,7 @@
     dashboard: "營運總覽", workorders: "工單管理", kanban: "派工看板",
     schedule: "維修行事曆", technicians: "人員名冊",
     reports: "報表分析", rules: "自動化規則",
-    buildingMaster: "大樓主檔", routineOverview: "例行任務總覽",
+    operations: "營運管理", buildingMaster: "大樓主檔", routineOverview: "例行任務總覽",
   };
 
   function navigate(view, selectedWO = null) {
@@ -674,6 +676,7 @@
       schedule: renderSchedule,
       technicians: renderTechnicians,
       reports: renderReports,
+      operations: () => window.Operations.mount($("#main"),API_BASE),
       buildingMaster: () => window.MaintenanceMaster.mount($("#main"), API_BASE, "catalog"),
       routineOverview: () => window.MaintenanceMaster.mount($("#main"), API_BASE, "routines"),
       rules: renderRules,
@@ -683,9 +686,9 @@
 
   function renderShell() {
     const app = $("#app");
-    const pendingCount = db.workOrders.filter((w) => w.status === "pending").length;
-    const lateCount = db.workOrders.filter((w) => slaState(w) === "late").length;
-    const buildingOptions = seedProperties.map((property) =>
+    const pendingCount = siteOrders().filter((w) => w.status === "pending").length;
+    const lateCount = siteOrders().filter((w) => slaState(w) === "late").length;
+    const buildingOptions = '<option value="">全部案場</option>'+seedProperties.map((property) =>
       `<option value="${escapeHtml(property.id)}"${state.selectedPropertyId === property.id ? " selected" : ""}>${escapeHtml(property.name)}</option>`
     ).join("");
 
@@ -776,7 +779,7 @@
 
   function renderDashboard() {
     const main = $("#main");
-    const wos = db.workOrders;
+    const wos = siteOrders();
     const totalAll = wos.length;
     const categoryCounts = new Map(), overdue = [];
     let pending = 0, active = 0, parts = 0, done = 0, warn = 0;
@@ -922,7 +925,7 @@
   /* ---------- 工單管理 ---------- */
   function filteredWOs() {
     const f = state.filter;
-    let list = db.workOrders.slice();
+    let list = siteOrders();
     if (f.q) {
       const q = f.q.toLowerCase();
       list = list.filter((w) =>
@@ -1348,7 +1351,7 @@
       { key: "done", color: "#10b981" },
     ];
     const byColumn = new Map(cols.map(c => [c.key, []]));
-    for (const wo of db.workOrders) {
+    for (const wo of siteOrders()) {
       const status = kanbanStatus(wo);
       if (status === "done") {
         if (Number(wo.completedAt) >= today && Number(wo.completedAt) < tomorrow.getTime()) byColumn.get("done").push(wo);
@@ -1508,7 +1511,7 @@
     const monthEndDay = startOfDay(new Date(year, month + 1, 0));
 
     // 任務只顯示在派發當天，完成期限仍保留於工單資料。
-    const spans = db.workOrders
+    const spans = siteOrders()
       .filter((wo) => wo.startAt || wo.dueAt || wo.createdAt)
       .map((wo) => ({ wo, ...woSpan(wo) }));
 
@@ -1709,7 +1712,7 @@
   /** 點開某一天，以視窗列出當天所有任務 */
   function openDayTasksModal(dayTs) {
     const day = startOfDay(dayTs);
-    const list = db.workOrders
+    const list = siteOrders()
       .map((wo) => ({ wo, ...woSpan(wo) }))
       .filter((sp) => day >= sp.start && day <= sp.end)
       .sort(compareCalendarTasks);
@@ -2488,10 +2491,11 @@
         <div class="modal-head"><h3>新增${caseLabel}</h3><button class="icon-btn close" id="m-close">✕</button></div>
         <div class="modal-body">
           <div class="repair-form">
+            <div class="field"><label>建物 <span class="req">*</span></label><select id="m-site"><option value="">請選擇建物</option>${seedProperties.map(p=>`<option value="${escapeHtml(p.id)}"${(state.selectedPropertyId===p.id||seedProperties.length===1)?' selected':''}>${escapeHtml(p.name)}</option>`).join('')}</select></div>
             <div class="field"><label>任務標題 <span class="req">*</span></label><input type="text" id="m-title" placeholder="請輸入任務標題"></div>
             <div class="field repair-half"><label>新增日期 <span class="req">*</span></label><input type="date" id="m-date" value="${today}"></div>
             <div class="field repair-half"><label>修繕類別 <span class="req">*</span></label><select id="m-cat"><option value="">請選擇修繕類別</option>${categoryOptions}</select></div>
-            <div class="field repair-half"><label>指定處理人 <span class="req">*</span></label><select id="m-assignee"><option value="">請選擇摩天大樓人員</option></select></div>
+            <div class="field repair-half"><label>指定處理人 <span class="req">*</span></label><select id="m-assignee"><option value="">請選擇處理人</option></select></div>
             <div class="field repair-half"><label>修繕項目 <span class="req">*</span></label><select id="m-item" disabled><option value="">請先選擇修繕類別</option></select></div>
             <div class="field"><label>修繕內容說明 <span class="req">*</span></label><textarea id="m-desc" placeholder="請描述需要修繕的內容"></textarea></div>
             <div class="field"><label>上傳照片（選填）</label><input type="file" id="m-photo" accept="image/*"><img id="m-photo-preview" alt="案件照片預覽" hidden style="max-width:100%;max-height:240px;object-fit:contain"><button type="button" class="btn btn-ghost" id="m-photo-remove" hidden>移除照片</button></div>
@@ -2558,7 +2562,7 @@
     const showAssignees = () => {
       const recommended = !isEmergency && roster.users.find((user) => String(user.group || "").trim() === "機電副組長");
       const selected = assigneeTouched ? assigneeSelect.value : recommended?.id ?? assigneeSelect.value;
-      assigneeSelect.innerHTML = `<option value="">請選擇摩天大樓人員</option>${roster.users.map((user) => `<option value="${escapeHtml(user.id)}">${escapeHtml(user.username)}${user.group ? `（${escapeHtml(user.group)}）` : ""}${recommended && String(user.id) === String(recommended.id) ? "(最近人選)" : ""}</option>`).join("")}`;
+      assigneeSelect.innerHTML = `<option value="">請選擇處理人</option>${roster.users.map((user) => `<option value="${escapeHtml(user.id)}">${escapeHtml(user.username)}${user.group ? `（${escapeHtml(user.group)}）` : ""}${recommended && String(user.id) === String(recommended.id) ? "(最近人選)" : ""}</option>`).join("")}`;
       assigneeSelect.value = String(selected || "");
       if (!assigneeTouched) draftGuard?.resetField(assigneeSelect);
     };
@@ -2580,6 +2584,8 @@
       const item = $("#m-item", overlay).value;
       const assigneeId = assigneeSelect.value;
       const description = $("#m-desc", overlay).value.trim();
+      const facility=$("#m-site",overlay).value;
+      if(!facility||!getProperty(facility)){toast("請選擇有效建物","warn");return;}
       if (!title || !dateValue || !category || !item || !assigneeId || !description) {
         toast("除上傳照片與備註外，所有欄位皆為必填", "warn");
         return;
@@ -2595,7 +2601,7 @@
         startAt: Date.parse(`${dateValue}T09:00:00+08:00`),
         category,
         item,
-        propertyId: "p7",
+        propertyId: facility,
         reportedBy: "系統管理員",
         description,
         notes: $("#m-notes", overlay).value.trim(),
@@ -2639,6 +2645,26 @@
     render();
   }
 
+  async function refreshSites(){
+    try{
+      const res=await fetch(API_BASE+'/api/operations/sites',{cache:'no-store'});
+      if(!res.ok)return;
+      const sites=await res.json();
+      if(!Array.isArray(sites))return;
+      const next=sites.map(s=>({type:'大樓',units:'—',address:'',...seedProperties.find(p=>p.id===s.id),...s}));
+      seedProperties.splice(0,seedProperties.length,...next);
+      db.properties=next;
+      if(!next.some(p=>p.id===state.selectedPropertyId))state.selectedPropertyId='';
+      const select=$("#building-select");
+      if(select){
+        select.replaceChildren(new Option('全部案場',''),...next.map(p=>new Option(p.name,p.id)));
+        select.value=state.selectedPropertyId;
+      }
+      repaintAfterSync(["dashboard","workorders","kanban","schedule"]);
+    }catch{/* Earlier APIs continue to use the original site. */}
+  }
+  window.addEventListener('dispatch-sites-changed',refreshSites);
+  void refreshSites();
   taskSyncQueue = bootstrapSharedTasks().finally(() => {
     initialTasksLoading = false;
     repaintAfterSync(["dashboard", "workorders", "kanban", "schedule", "technicians", "reports"]);

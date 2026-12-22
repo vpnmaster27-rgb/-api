@@ -3,6 +3,7 @@ import { keepTask } from '../taskRetention.js';
 import { withDb, withDispatchTransaction } from '../db.js';
 import { requireSession } from '../authSessions.js';
 import { syncCompletedTaskLogs } from '../taskLogSync.js';
+import {resolveLocation} from '../operations.js';
 import { ownsRepair, repairStatus, repairError, checkRepairWrite, changeRepairStatus, transferRepair } from '../repairTasks.js';
 import {readCache} from '../readCache.js';
 
@@ -21,16 +22,29 @@ async function insertRepair(conn, body, user, legacy = false) {
   if (!body || !/^repair-[\w-]{1,90}$/.test(body.id || '')) repairError(400, '案件識別碼不正確');
   const [existing] = await conn.query('SELECT payload,revision FROM public.repair_tasks WHERE id=$1', [body.id]);
   // Old local snapshots may only import once, never overwrite a transferred task.
-  if (existing) return taskFrom(existing);
+  if(existing){
+    if(!legacy&&existing.payload.createdByAccount!=null&&String(existing.payload.createdByAccount)!==String(user.account))
+      repairError(409,'案件編號已使用，請重新整理');
+    return taskFrom(existing);
+  }
   for (const key of ['title', 'date', 'category', 'item', 'description']) if (typeof body[key] !== 'string' || !body[key].trim()) repairError(400, '必填欄位尚未填寫完整');
   if (!categories.includes(body.category) || body.title.length > 300 || body.description.length > 20000) repairError(400, '案件內容格式不正確');
   if (!user.supervisor && String(body.assignedToId) !== String(user.account)) repairError(403, '一般帳號新增案件只能指派自己');
   const person = await targetPerson(conn, body.assignedToId);
   const importedStatus = legacy ? repairStatus(body) : 'todo';
   const status = ['todo','parts','done'].includes(importedStatus) ? importedStatus : 'waiting_upload';
-  const task = { id: body.id, title: body.title.trim(), date: body.date.trim(), category: body.category,
+  const stamp=Date.now();
+  const createdAt=legacy?null:operationTime(body,stamp);
+  const dueAt=Number(body.dueAt)||null;
+  if(body.dueAt!=null&&(!Number.isSafeInteger(dueAt)||dueAt<createdAt||dueAt>8640000000000000))repairError(400,'完成期限早於建單時間');
+  const applicableSops=body.source==='android'?await conn.query(`SELECT id,code,title,version,url FROM public.ops_sops
+    WHERE active AND (facility_id IS NULL OR facility_id=$1) AND (asset_id IS NULL OR asset_id=$2)
+    AND (category IS NULL OR category=$3)`,[body.facilityId||null,body.assetId||null,body.category]):[];
+  const task = { applicableSops,createdAt,dueAt,operationAt:createdAt,source:body.source==='android'?'android':legacy?'import':'app',
+    legacyImport:legacy,id: body.id, title: body.title.trim(), date: body.date.trim(), category: body.category,
     item: body.item.trim(), description: body.description.trim(), notes: String(body.notes || '').slice(0,20000),
     photo: typeof body.photo === 'string' ? body.photo : '', building: String(body.building || ''),
+    ...await resolveLocation(conn,body),locationNote:String(body.locationNote||'').slice(0,200),
     assignedToId: Number(person.account), assignedTo: person.username, assignedBy: user.username,
     createdByAccount: Number(user.account), status, mobileStatus: status,
     acceptedAt: legacy && Number(body.acceptedAt) > 0 ? Number(body.acceptedAt) : null,
@@ -56,16 +70,36 @@ repairsRouter.post('/repairs/import', run(async (req,res) => {
   // Import acknowledgement contains no task belonging to another account.
   res.json({ imported: true, task: ownsRepair(task,req.authUser) || req.authUser.supervisor ? task : null });
 }));
+function operationTime(body,now){
+  if(!body.operationAt)return now;
+  const at=body.operationAt;
+  if(!Number.isSafeInteger(at)||at<1000000000000||at>now+300000)repairError(400,'請核對手機時間');
+  return Math.min(at,now);
+}
 async function mutate(req, transfer) {
   const task=await withDispatchTransaction(async conn => {
     const [row] = await conn.query('SELECT payload,revision FROM public.repair_tasks WHERE id=$1 FOR UPDATE',[req.params.id]);
     if (!row) repairError(404,'找不到此叫修案件');
     const previous = taskFrom(row);
+    const action=transfer?'transfer':req.body?.status;
+    if(!['transfer','waiting_upload','parts','done'].includes(action))repairError(400,'請確認叫修操作');
+    if(req.body?.opId&&!transfer){
+      const args=[req.authUser.account,req.body.opId,previous.id,action];
+      const saved=await conn.query('INSERT INTO public.ops_receipts(account,op_id,task_id,action) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING op_id',args);
+      if(!saved.length){
+        if(ownsRepair(previous,req.authUser)&&(await conn.query('SELECT 1 FROM public.ops_receipts WHERE account=$1 AND op_id=$2 AND task_id=$3 AND action=$4',args)).length)return previous;
+        repairError(409,'此操作已處理，請重新整理');
+      }
+    }
     checkRepairWrite(previous, req.authUser, req.body?.revision);
-    const now = Date.now();
+    const now = transfer?Date.now():operationTime(req.body,Date.now());
+    if(!transfer&&req.body.operationAt&&now<(previous.operationAt||previous.acceptedAt||0))repairError(409,'操作時間早於上一筆紀錄');
     const next = transfer
       ? transferRepair(previous,await targetPerson(conn,req.body?.account),req.authUser,now)
       : changeRepairStatus(previous,req.body?.status,now);
+    next.operationAt=now;
+    next.lastModifiedBy=req.authUser.username;
+    next.source=req.body.opId?'android':'app';
     next.revision = previous.revision + 1;
     // Keep timing in the existing reports without counting a handoff as completion.
     if (previous.acceptedAt || next.acceptedAt) {
