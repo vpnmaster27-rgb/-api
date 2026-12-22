@@ -19,7 +19,7 @@ export async function test(base, require) {
     });
     await page.addInitScript((url) => (window.DISPATCH_API_BASE = url), base);
     page.setDefaultTimeout(4500);
-    await page.goto(new URL('../../index.html', import.meta.url).href);
+    await page.goto(new URL('../site/index.html', import.meta.url).href);
     await page.locator('[data-view=operations]').click();
     await page.route('**/api/operations/sites', route => route.fulfill({status:404, headers:{'Access-Control-Allow-Origin':'*'}, json:{}}), {times:1});
     await page.fill('.ops [name=account]', '101');
