@@ -56,7 +56,7 @@ try{
   assert(rows.some(r=>r.status==='done'&&Number(r.account)===Number(supervisor.account)));
   const report=await(await fetch(base+'/api/reports/task-durations')).json();
   const group=report.groups.find(g=>g.taskId===id);
-  assert.equal(group.employees.filter(e=>e.count===1).length,2);
+  assert.equal(group,undefined,'external emergency timing must stay out of manual one-off reports');
   const [count]=await withDb(c=>c.query('SELECT count(*)::int n FROM public.emergency_tasks WHERE external_event_id=$1',[eventId]));assert.equal(count.n,1);
   const [shared]=await withDb(c=>c.query(`INSERT INTO public.emergency_tasks(external_event_id,category,occurred_at,location,severity,description)
     VALUES($1,'POWER',now(),'共同接取測試','YELLOW','Temporary acceptance test') RETURNING id,payload,revision`,[eventId+'-race']));

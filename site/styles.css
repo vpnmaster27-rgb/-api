@@ -1032,6 +1032,43 @@ select { max-width: 100%; }
 }
 
 .duration-section { margin-top: 24px; }
+.mx-panel { margin:16px 0; padding:18px; min-width:0; }
+.mx-bar,.mx-dialog header { display:flex; align-items:center; flex-wrap:wrap; gap:12px; }
+.mx-bar h3,.mx-dialog header div { margin-right:auto; }
+.mx-bar h3 span { margin-left:8px; color:var(--text-muted); font-size:14px; font-weight:500; }
+.mx-bar label { display:flex; align-items:center; gap:6px; color:var(--text-muted); font-size:14px; }
+.mx-bar select { background:var(--surface); color:var(--text); padding:7px; border:1px solid var(--border); border-radius:8px; font:inherit; }
+.mx-panel .duration-note { font-size:13px; margin:10px 0; }
+.mx-scroll { max-height:clamp(260px,42vh,530px); overflow:auto; border:1px solid var(--border); border-radius:12px; }
+.mx-scroll table { width:100%; border-spacing:0; font-size:14px; font-variant-numeric:tabular-nums; }
+.mx-scroll th,.mx-scroll td { padding:7px 10px; border-bottom:1px solid var(--border); text-align:center; background:var(--surface); }
+.mx-scroll th { font-weight:600; white-space:nowrap; }
+.mx-scroll tr>:first-child { position:sticky; left:0; text-align:left; z-index:1; box-shadow:1px 0 var(--border); white-space:normal; min-width:132px; max-width:240px; overflow-wrap:anywhere; }
+.mx-scroll thead th,.mx-scroll tfoot tr>* { position:sticky; z-index:2; background:var(--surface-2); }
+.mx-scroll thead th { top:0; padding-block:12px; }
+.mx-scroll tfoot tr>* { bottom:0; box-shadow:0 -1px var(--border); }
+.mx-scroll :is(thead,tfoot) tr>:first-child { z-index:3; }
+.mx-scroll button { cursor:pointer; width:100%; min-width:54px; min-height:32px; border:0; background:transparent; font:inherit; font-weight:650; border-radius:7px; color:var(--primary); }
+.mx-scroll tbody tr:hover>* { background:var(--surface-2); }
+.mx-scroll button:is(:hover,:focus-visible) { background:var(--primary-soft); text-decoration:underline; }
+.mx-empty { color:var(--text-muted); }
+.mx-dialog { width:min(820px,94vw); max-height:88vh; padding:0; border:0; border-radius:16px; color:var(--text); background:var(--surface-2); }
+.mx-dialog::backdrop { background:#15223885; }
+.mx-dialog header { position:sticky; top:0; z-index:5; padding:16px; background:var(--surface); border-bottom:1px solid var(--border); overflow-wrap:anywhere; }
+.mx-list { padding:14px; }
+.mx-list summary .cell-sub { display:block; margin-top:5px; color:var(--text-muted); }
+.mx-timeline { list-style:none; margin:12px 0 0 5px; padding:0 0 0 16px; border-left:2px solid var(--border); }
+.mx-timeline li { position:relative; margin:0 0 14px; overflow-wrap:anywhere; }
+.mx-timeline li::before { content:''; position:absolute; left:-22px; top:6px; width:10px; height:10px; background:var(--primary); border-radius:50%; }
+.mx-timeline time { display:block; color:var(--text-muted); font-size:13px; }
+@media(max-width:680px){
+  .mx-panel { padding:10px; }
+  .mx-bar h3 { width:100%; }
+  .mx-bar { gap:8px; }
+  .mx-scroll tr>:first-child { width:122px; min-width:122px; max-width:122px; }
+  .mx-scroll td,.mx-scroll th { padding:5px; }
+  .mx-scroll button { min-height:40px; }
+}
 .duration-section > h3 { margin-bottom: 12px; }
 .duration-task { margin-bottom: 12px; overflow: hidden; }
 .duration-task > summary { cursor: pointer; padding: 16px; font-weight: 600; overflow-wrap: anywhere; }

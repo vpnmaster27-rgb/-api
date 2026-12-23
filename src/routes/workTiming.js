@@ -143,15 +143,53 @@ workTimingRouter.get('/reports/task-durations',async(_req,res,next)=>{
     const result=await withDb(async conn=>{
       const people=await conn.query('SELECT account,username FROM public.users ORDER BY id');
       const catalog=(await readCache.rows(conn,'work_orders')).flatMap(row=>{try{return [JSON.parse(row.payload)];}catch{return [];}});
+      // Include archived orders too. A title-level average cannot reconstruct an order's history.
+      const routineOrders=catalog.filter(t=>taskKind(t)==='routine').map(t=>({
+        id:t.id,no:t.no,title:t.title,cycle:t.cycle,startAt:t.startAt||t.startDate,createdAt:t.createdAt,
+        status:t.status,mobileStatus:t.mobileStatus,assignedTo:t.assignedTo||t.technicianName,
+        mobileDispatchedAt:t.mobileDispatchedAt,acceptedAt:t.acceptedAt,completedAt:t.completedAt,
+        timeline:Array.isArray(t.timeline)?t.timeline.map(({time,text})=>({time,text})):[]
+      }));
       const repairs=await readCache.rows(conn,'repair_tasks');
       const emergencies=await readCache.rows(conn,'emergency_tasks');
-      for(const row of emergencies)catalog.push(row.payload);
-      for(const row of repairs){try{catalog.push(typeof row.payload==='string'?JSON.parse(row.payload):row.payload);}catch{/* Ignore unreadable historical payloads. */}}
+      const manual=await conn.query(`SELECT payload->>'id' AS id,payload->>'title' AS title,
+        payload->>'createdAt' AS "createdAt",payload->>'date' AS date
+        FROM public.manual_emergencies WHERE payload->>'source'='manual'
+        AND payload->>'createdByAccount' IS NOT NULL
+        AND coalesce(payload->>'cycle','')='' AND coalesce(payload->>'automationRuleId','')=''
+        AND payload->>'sensorTest' IS DISTINCT FROM 'true'`);
+      const knownIds=new Set([...catalog,...emergencies.map(r=>r.payload)].map(t=>String(t.id)));
+      // Only a matching original case establishes a manual one-off. Timing rows
+      // can also belong to external alarms, test fixtures or deleted orders.
+      const reportTasks=catalog.filter(t=>taskKind(t)==='routine'||(
+        (t.manualEntry===true||/^wo-/.test(t.id))&&['repair','emergency'].includes(t.caseType)&&!t.sensorTest&&!t.externalEventId
+        &&[null,undefined,'manual','web'].includes(t.source)
+      ));
+      for(const row of repairs){
+        let task;
+        try{task=typeof row.payload==='string'?JSON.parse(row.payload):row.payload;}catch{continue;}
+        if(!task?.id)continue;
+        knownIds.add(String(task.id));
+        // Older App repairs predate the source field, but store their creator.
+        if(/^repair-/.test(task.id)&&task.createdByAccount!=null&&taskKind(task)==='nonroutine'
+          && !task.sensorTest&&!task.externalEventId&&[null,undefined,'app','android','import'].includes(task.source))
+          reportTasks.push(task);
+      }
+      for(const task of manual){
+        if(!/^manual-/.test(task.id))continue;
+        knownIds.add(task.id);
+        reportTasks.push(task);
+      }
+      const templates=await conn.query('SELECT name,source FROM public.routine_templates');
+      const key=value=>String(value??'').normalize('NFKC').replace(/\s+/g,'').toLowerCase();
+      const reserved=new Set(templates.flatMap(t=>[t.name,t.source==='系統管理員'?'':t.source]).map(key).filter(Boolean));
+      // Exclude before aggregating so timing rows cannot recreate a manual group.
+      const included=reportTasks.filter(t=>taskKind(t)==='routine'||!reserved.has(key(t.title)));
+      const reportIds=new Set(included.map(t=>String(t.id)));
       const records=await readCache.rows(conn,'task_work_times');
       // Only emergency sensor orders own lamp histories. Free-text titles on
       // normal orders, including repairs of beacon equipment, are not signals.
       const beaconTasks=emergencies.map(row=>row.payload).filter(isBeaconTask);
-      const knownIds=new Set(catalog.map(task=>String(task.id)));
       const beaconIds=new Set(beaconTasks.map(task=>String(task.id)));
       for(const record of records){
         if(record.task_id!=null && !knownIds.has(String(record.task_id)) && !beaconIds.has(String(record.task_id))
@@ -160,8 +198,10 @@ workTimingRouter.get('/reports/task-durations',async(_req,res,next)=>{
         }
       }
       return {
-        groups:summarizeTiming(catalog.filter(task=>!beaconIds.has(String(task.id))),people,records.filter(record=>!beaconIds.has(String(record.task_id)))),
-        beaconReports:summarizeBeaconReports(beaconTasks),
+        groups:summarizeTiming(included,people,records.filter(record=>reportIds.has(String(record.task_id))||
+          (record.task_kind==='routine'&&!knownIds.has(String(record.task_id))&&!beaconIds.has(String(record.task_id))))),
+        manualCasesOnly:true,excludesAutomationNames:true,
+        routineOrders,beaconReports:summarizeBeaconReports(beaconTasks,people),
       };
     });
     res.set('Cache-Control','no-store').json({...result,generatedAt:Date.now()});

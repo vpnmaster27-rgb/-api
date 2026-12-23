@@ -485,6 +485,7 @@
       category: category,
       priority: data.caseType === "emergency" ? "urgent" : rule ? rule.priority : (data.priority || "medium"),
       caseType: data.caseType || "repair",
+      manualEntry: true,
       status: "pending",
       propertyId: data.propertyId,
       unit: data.unit || "",
@@ -2073,6 +2074,7 @@
 
   /* ---------- 報表 ---------- */
   let reportRequest = 0;
+  const routineAxes={row:'name',col:'status',month:''}, beaconAxes={row:'sensor',col:'lamp',month:''};
   function reportTaskTitle(group) {
     if(group.kind==='routine')return group.title;
     const timestamp=group.createdAt;
@@ -2114,7 +2116,7 @@
   function renderBeaconReports(reports, query, completed=false) {
     if (!Array.isArray(reports)) return '<section class="duration-section"><h3>烽火台任務歷程</h3><div class="card card-body" role="status">目前無法取得烽火台歷程資料。</div></section>';
     const matches = reports.filter(report => String(report.title || "").toLocaleLowerCase().includes(query));
-    const eventLabels = { received: "收到需派發任務的信號", light_changed: "燈號變更", submitted: "送主管覆核", review_rejected: "主管覆核退回", maintenance_closed: '改為維修燈，自動結案', review_approved: "主管覆核通過" };
+    const eventLabels = { received: "收到需派發任務的信號", light_changed: "燈號變更", assigned:'指派', claimed:'接取', submitted: "送主管覆核", review_rejected: "主管覆核退回", maintenance_closed: '改為維修燈，自動結案', review_approved: "主管覆核通過" };
     return `<section class="duration-section beacon-reports"><h3>${completed?'烽火台已完成案件（近兩年）':'烽火台任務歷程'}</h3>
       <p class="duration-note">以同一設備、感測器及事件輪次呈現。總時長自首次收到派發信號起算，至主管覆核通過或切換維修燈結案為止，包含等待、處理及覆核時間；所有時間均為台北時間。</p>
       ${matches.length ? matches.map(report => `<details class="card duration-task">
@@ -2126,11 +2128,127 @@
           ${report.receivedAt == null ? '<div role="status">缺少首次信號紀錄，無法計算完整總時長。</div>' : ''}
         </div>
         ${report.historyAvailable === false ? '<div class="card-body" role="status">此舊版任務未保存可用的燈號及主管覆核歷程。</div>' : ''}
-        <div class="table-wrap"><table class="data"><thead><tr><th>事件</th><th>時間</th><th>當下燈號</th>${completed?'':'<th>覆核人員</th>'}</tr></thead><tbody>
+        <div class="table-wrap"><table class="data"><thead><tr><th>事件</th><th>時間</th><th>當下燈號</th>${completed?'':'<th>經手人員</th>'}</tr></thead><tbody>
           ${(report.timeline || []).map(event => `<tr><td>${eventLabels[event.type] || escapeHtml(event.type)}</td><td>${beaconTimestamp(event.occurredAt ?? event.at)}</td>
             <td>${event.type === 'light_changed' ? beaconLight(event.from) + ' → ' : ''}${beaconLight(event.level)}${event.type === 'review_approved' ? ' → 熄燈' : ''}</td>
-            ${completed?'':'<td>'+(event.type.startsWith('review_') ? escapeHtml(event.reviewer || '未記錄') : '—')+'</td>'}</tr>`).join('')}
+            ${completed?'':'<td>'+escapeHtml([event.operator,event.handler||event.reviewer].filter(Boolean).join(' → ')||'—')+'</td>'}</tr>`).join('')}
         </tbody></table></div></details>`).join('') : `<div class="card card-body">${query ? '沒有符合搜尋的烽火台任務。' : '目前尚無烽火台信號紀錄。'}</div>`}</section>`;
+  }
+  function reportMatrix(host, records, beacon, settings) {
+    const e=escapeHtml;
+    const axes=beacon
+      ? {sensor:'感測器',lamp:'初始燈號',status:'狀態',month:'接報月份',equipment:'設備',reviewer:'覆核人員'}
+      : {name:'任務名稱',status:'狀態',month:'排程月份',person:'目前處理人',cycle:'週期'};
+    const lights={YELLOW:'黃燈',FLASHING_RED:'閃紅燈',RED:'紅燈',MAINTENANCE:'維修燈'};
+    const orders={cycle:['日','週','月','季','半年','年'],lamp:Object.values(lights),
+      status:['待派工','待接取','處理中','待上傳','待主管覆核','已逾期','已完成']};
+    const rows=records.map(task=>{
+      const date=beacon?task.receivedAt:task.startAt||task.createdAt;
+      const at=new Date(date||0).getTime()||0;
+      const base={task,at,month:at?automationDateKey(at).slice(0,7):'日期未記錄'};
+      if(!beacon)return {...base,name:task.title||'未命名',cycle:task.cycle||'未記錄',
+        person:task.assignedTo||task.technicianName||'未指派',
+        status:kanbanStatus(task)!=='done'&&slaState(task)==='late'?'已逾期':statusLabel(kanbanStatus(task))||'未記錄'};
+      const events=task.timeline||[];
+      const review=events.findLast(x=>x.type==='review_approved');
+      const last=events.findLast(x=>!['received','light_changed'].includes(x.type));
+      return {...base,sensor:task.title?.split('｜')[2]||task.sensorId||task.title,
+        lamp:lights[task.initialLevel]||'未記錄',equipment:task.equipmentId||'未記錄',
+        reviewer:task.maintenanceAt?'維修自動結案':review?.reviewer||(task.approvedAt?'未記錄':'尚未覆核'),
+        status:(task.closedAt||task.approvedAt)?'已完成':task.historyAvailable===false?'缺少歷程':
+          last?.type==='submitted'?'待主管覆核':last?.type==='assigned'?'待接取':
+          ['claimed','review_rejected'].includes(last?.type)?'處理中':'未結案'};
+    }).sort((a,b)=>b.at-a.at);
+    const unique=(list,key)=>[...new Set(list.map(r=>r[key]))].sort((a,b)=>{
+      const rank=x=>orders[key]?.includes(x)?orders[key].indexOf(x):100;
+      return rank(a)-rank(b)||String(a).localeCompare(String(b),'zh-Hant-TW-u-co-stroke',{numeric:true});
+    });
+    function draw(){
+      const {row,col,month}=settings;
+      const filtered=month?rows.filter(r=>r.month===month):rows;
+      const buckets=new Map(), buttons=[];
+      const key=(a,b)=>JSON.stringify([a,b]);
+      for(const r of filtered)for(const id of [key(r[row],r[col]),key(r[row],null),key(null,r[col]),key(null,null)]){
+        if(!buckets.has(id))buckets.set(id,[]);
+        buckets.get(id).push(r);
+      }
+      const columns=unique(filtered,col), labels=unique(filtered,row);
+      function cell(a,b){
+        const list=buckets.get(key(a,b));
+        if(!list)return '<td class="mx-empty">—</td>';
+        const title=[a,b].filter(x=>x!=null).join(' · ')||'全部案件';
+        const index=buttons.push({title,list})-1;
+        return `<td><button type="button" data-cell="${index}" aria-label="${e(title)}，${list.length} 筆，查看處理歷程">${list.length}</button></td>`;
+      }
+      const select=(field,title,choices)=>`<label>${title}<select data-axis="${field}">${choices.map(([k,v])=>
+        `<option value="${e(k)}" ${settings[field]===k?'selected':''}>${e(v)}</option>`).join('')}</select></label>`;
+      const line=a=>`<tr><th scope="row">${e(a??'合計')}</th>${columns.map(b=>cell(a,b)).join('')}${cell(a,null)}</tr>`;
+      host.innerHTML=`<div class="mx-bar"><h3>${beacon?'烽火台任務':'例行任務'} <span>${filtered.length} 筆</span></h3>
+        ${select('row','列',Object.entries(axes))}${select('col','欄',Object.entries(axes))}
+        ${select('month',axes.month,[['','全部月份'],...[...new Set([...unique(rows,'month'),month].filter(Boolean))].sort().reverse().map(v=>[v,v])])}</div>
+        <p class="duration-note">${beacon?'每次告警算一筆，燈號變化合併在同一事件。':'每張工單算一筆，含未來排程。處理人以目前指派為準。'}點選數字查看處理歷程。</p>
+        ${filtered.length?`<div class="mx-scroll" tabindex="0"><table><thead><tr><th scope="col">${axes[row]} ／ ${axes[col]}</th>
+        ${columns.map(v=>`<th scope="col">${e(v)}</th>`).join('')}<th scope="col">合計</th></tr></thead>
+        <tbody>${labels.map(line).join('')}</tbody><tfoot>${line(null)}</tfoot></table></div>`:'<p role="status">沒有符合條件的任務。</p>'}`;
+      host.onchange=event=>{
+        const field=event.target.dataset.axis;
+        if(!field)return;
+        const other=field==='row'?'col':'row';
+        if(field!=='month'&&event.target.value===settings[other])settings[other]=settings[field];
+        settings[field]=event.target.value;
+        draw();
+        host.querySelector('[data-axis="'+field+'"]').focus({preventScroll:true});
+      };
+      host.onclick=event=>{
+        const button=event.target.closest('[data-cell]');
+        if(button)showHistory(buttons[button.dataset.cell]);
+      };
+    }
+    function showHistory({title,list}){
+      const dialog=document.createElement('dialog');
+      dialog.className='mx-dialog';
+      dialog.setAttribute('aria-label','任務處理歷程');
+      dialog.innerHTML=`<header><div><h3>處理歷程</h3>${e(title)} · ${list.length} 筆</div><button class="btn btn-ghost">關閉</button></header><div class="mx-list"></div>`;
+      document.body.append(dialog);
+      dialog.querySelector('button').onclick=()=>dialog.close();
+      dialog.onclose=()=>dialog.remove();
+      const box=dialog.querySelector('.mx-list');
+      let offset=0;
+      function append(){
+        for(const r of list.slice(offset,offset+20)){
+          const t=r.task;
+          const item=document.createElement('details');
+          item.className='duration-task card';
+          item.innerHTML=`<summary>${e(t.title)} · ${e(r.status)}<span class="cell-sub">${beacon?e(r.lamp):e(t.no||t.id)+' · '+e(r.person)}　${beacon?'接報':'排程'} ${r.at?beaconTimestamp(r.at):'未記錄'}</span></summary>`;
+          item.ontoggle=()=>{
+            if(!item.open||item.children.length>1)return;
+            if(beacon){
+              const template=document.createElement('template');
+              template.innerHTML=renderBeaconReports([t],'');
+              item.append(...template.content.querySelectorAll('details > div'));
+            } else {
+              const events=(t.timeline||[]).map(x=>({time:x.time,text:x.text}));
+              for(const [time,text,pattern] of [[t.mobileDispatchedAt,'派發工單',/輪派|派發/],[t.acceptedAt,'接取任務',/接取/],[t.completedAt,'完成工單',/完成/]]){
+                if(time&&!events.some(x=>Number(x.time)===Number(time)&&pattern.test(x.text)))events.push({time,text});
+              }
+              events.sort((a,b)=>a.time-b.time);
+              item.insertAdjacentHTML('beforeend',`<div class="card-body"><strong>${e(r.cycle)} · ${e(r.person)}</strong>
+                ${events.length?`<ol class="mx-timeline">${events.map(x=>`<li><time>${beaconTimestamp(x.time)}</time> ${e(x.text)}</li>`).join('')}</ol>`:'<p>尚無處理歷程紀錄。</p>'}</div>`);
+            }
+          };
+          box.append(item);
+          if(!offset&&item===box.firstElementChild)item.open=true;
+        }
+        offset+=20;
+        if(offset<list.length){
+          const more=document.createElement('button');
+          more.className='btn btn-ghost';more.textContent='顯示更多（剩餘 '+(list.length-offset)+' 筆）';
+          more.onclick=()=>{more.remove();append();};box.append(more);
+        }
+      }
+      append();dialog.showModal();
+    }
+    draw();
   }
   async function renderReports() {
     const sequence=++reportRequest,main=$('#main');
@@ -2139,13 +2257,30 @@
       const response=await fetch(API_BASE+'/api/reports/task-durations',{cache:'no-store'});
       if(!response.ok)throw new Error('無法載入報表，請確認 API 連線後重新開啟報表。');
       const data=await response.json();
+      const templates=data.excludesAutomationNames?[]:await window.MaintenanceMaster.loadRoutines(API_BASE).catch(()=>null);
       if(sequence!==reportRequest||state.view!=='reports'||!main.isConnected)return;
+      const nameKey=value=>String(value??'').normalize('NFKC').replace(/\s+/g,'').toLowerCase();
+      const reserved=new Set((templates||[]).flatMap(t=>[t.name,t.source==='系統管理員'?'':t.source]).map(nameKey).filter(Boolean));
+      // Older APIs mix external alarms and timing-only entries into this list.
+      const manualWebIds=new Set(db.workOrders.filter(t=>!t.cycle&&!t.automationRuleId&&!t.externalEventId&&
+        !t.sensorTest&&['repair','emergency'].includes(t.caseType)).map(t=>t.id));
+      const reportGroups=(Array.isArray(data.groups)?data.groups:[]).filter(g=>{
+        if(g.kind==='routine')return true;
+        if(!templates||reserved.has(nameKey(g.title)))return false;
+        if(data.manualCasesOnly===true||manualWebIds.has(g.taskId))return true;
+        // Legacy summaries synthesize createdAt from the ID when only a timer remains.
+        const inferred=/^repair-([0-9]{13})$/.exec(g.taskId);
+        return /^(repair|manual)-/.test(g.taskId)&&g.createdAt!=null&&
+          !(inferred&&Number(g.createdAt)===Number(inferred[1]));
+      });
       const drawReport=()=>{
       const query=state.reportQuery.toLocaleLowerCase();
-      const matches=(Array.isArray(data.groups)?data.groups:[]).filter(group=>String(group.title||'').toLocaleLowerCase().includes(query));
-      const sections=[['routine','例行任務'],['nonroutine','非例行任務']].map(([kind,label])=>{
+      const matches=reportGroups.filter(group=>String(group.title||'').toLocaleLowerCase().includes(query));
+      const sections=[['routine','例行任務人員工時'],['nonroutine','非例行任務（App／Web 手動新增）']].map(([kind,label])=>{
         const groups=matches.filter(group=>group.kind===kind);
-        return `<section class="duration-section"><h3>${label}</h3>${groups.length ? groups.map(group=>`
+        const note=kind==='routine'?'統計所有月份的實際經手工時，扣除暫停時間。':'只列手動建立的一次性案件，排除自動化規則中的工項。';
+        return `<details id="report-${kind}" class="card duration-task"><summary>${label}（${groups.length}）</summary>
+          <div class="card-body"><p class="duration-note">${note}</p>${kind==='nonroutine'&&!templates?'<p role="alert">無法核對自動化規則，請重新載入報表。</p>':groups.length ? groups.map(group=>`
           <details class="card duration-task">
             <summary>${escapeHtml(reportTaskTitle(group))}${kind==='routine'?`<span class="cell-sub">　已完成 ${group.employees.reduce((n,e)=>n+e.count,0)} 筆</span>`:''}</summary>
             <div class="table-wrap"><table class="data"><thead><tr><th>員工</th><th>帳號</th>${kind==='routine'?'<th>有效處理紀錄</th>':''}<th>${kind==='nonroutine'?'處理時間':'平均處理時長'}</th></tr></thead><tbody>
@@ -2155,16 +2290,26 @@
               <td>${group.employees.reduce((sum,employee)=>sum+Number(employee.count||0),0)}</td>
               <td>${formatWorkMinutes(taskAverageMinutes(group.employees))}</td>
             </tr></tfoot>`:''}</table></div>
-          </details>`).join('') : `<div class="card card-body">${query?'沒有符合搜尋的任務。':'目前沒有此類任務。'}</div>`}</section>`;
-      }).join('');
-      main.innerHTML=`<div class="view active"><div class="view-head"><div><h2>任務處理時長報表</h2><div class="sub">依任務及員工統計實際處理時長；非例行案件轉移前已結束的時段也計入，暫停時間不計入。</div></div></div>
+          </details>`).join('') : `<div class="card card-body">${query?'沒有符合搜尋的任務。':'目前沒有此類任務。'}</div>`}</div></details>`;
+      });
+      main.innerHTML=`<div class="view active">
         <form class="toolbar" id="report-search" role="search">
           <div class="search-box"><input type="text" id="report-q" aria-label="搜尋任務名稱" placeholder="搜尋任務名稱，按 Enter 搜尋…" value="${escapeHtml(state.reportQuery)}"></div>
           <button class="btn btn-ghost" type="submit">搜尋</button>
           ${query?'<button class="btn btn-ghost" type="button" id="report-clear">清除搜尋</button>':''}
         </form>
-        <div class="cell-sub" role="status" aria-live="polite">${query?`「${escapeHtml(state.reportQuery)}」搜尋結果：${matches.length + (Array.isArray(data.beaconReports) ? data.beaconReports.filter(report=>String(report.title||'').toLocaleLowerCase().includes(query)).length : 0)} 項任務`:''}</div>
-        <p class="duration-note">點開任務只列出有接取計時紀錄的人員。平均時長僅計算已同步且有完整起訖時間的完成紀錄；不足一分鐘以一分鐘顯示，尚無有效完成紀錄者顯示「—」。非例行任務名稱前顯示台北時間的建立日期。</p>${sections}${renderBeaconReports(data.beaconReports,query)}</div>`;
+        <div class="cell-sub" role="status" aria-live="polite">${query?`「${escapeHtml(state.reportQuery)}」的搜尋結果`:''}</div>
+        <section id="routine-matrix" class="card mx-panel"></section>
+        ${sections[0]}
+        <section id="beacon-matrix" class="card mx-panel"></section>
+        ${sections[1]}</div>`;
+      const routineRows=data.routineOrders??db.workOrders.filter(t=>t.automationRuleId||t.cycle);
+      const match=t=>String(t.title||'').toLocaleLowerCase().includes(query);
+      const routineHost=$('#routine-matrix',main);
+      reportMatrix(routineHost,routineRows.filter(match),false,routineAxes);
+      if(!data.routineOrders)routineHost.insertAdjacentHTML('afterend','<p class="duration-note">目前 API 僅提供工單清單內的例行任務，可能不含較早結案的工單。</p>');
+      if(Array.isArray(data.beaconReports))reportMatrix($('#beacon-matrix',main),data.beaconReports.filter(match),true,beaconAxes);
+      else $('#beacon-matrix',main).textContent='目前無法取得烽火台歷程資料。';
       $('#report-search',main).addEventListener('submit',event=>{
         event.preventDefault();
         state.reportQuery=$('#report-q',main).value.trim();

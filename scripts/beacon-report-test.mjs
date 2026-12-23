@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import express from 'express';
 import { summarizeBeaconReports,isBeaconTask } from '../src/beaconReports.js';
-import { summarizeTiming } from '../src/workTiming.js';
+import { summarizeTiming, taskKind } from '../src/workTiming.js';
 
 const start=Date.parse('2026-12-06T16:00:00Z');
 const event=(type,offset,extra={})=>({type,at:start+offset,cycle:1,...extra});
@@ -22,6 +22,11 @@ const history=[
 ];
 const tasks=['YELLOW','FLASHING_RED','RED'].map((level,index)=>({id:'sensor-'+index,sensorTest:true,equipmentId:'DEMO-01',sensorId:'VOLTAGE',sensorLevel:level,title:'烽火台',sensorCase:{history}}));
 const reports=summarizeBeaconReports(tasks);
+const assigned=summarizeBeaconReports([{...tasks[0],sensorCase:{history:[
+  ...history,event('assign',2000,{account:12,by:'主管'}),event('claim',3000,{account:12})
+]}}],[{account:12,username:'人員'}]).find(r=>r.cycle===1);
+assert.deepEqual(assigned.timeline.slice(1,3).map(e=>[e.type,e.handler]),[['assigned','人員'],['claimed','人員']]);
+assert.equal(assigned.timeline[1].operator,'主管');
 assert.equal(reports.length,2,'one report per cycle, not one per lamp');
 const finished=reports.find(report=>report.cycle===1),pending=reports.find(report=>report.cycle===2);
 assert.equal(finished.receivedAt,start);assert.equal(finished.initialLevel,'YELLOW');
@@ -45,10 +50,16 @@ const otherEquipment=summarizeBeaconReports([...tasks,{...tasks[0],equipmentId:'
 // Exercise the real reports route with a read-only in-memory transport, never the live DB.
 const fixtures=sql=>{
   if(sql.includes('FROM public.users'))return [];
-  if(sql.includes('FROM public.work_orders'))return [{payload:JSON.stringify({id:'routine',title:'保養',cycle:'月'})}];
-  if(sql.includes('FROM public.repair_tasks'))return [{payload:{id:'repair-123',title:'烽火台電源維修'}}];
-  if(sql.includes('FROM public.emergency_tasks'))return tasks.map(payload=>({payload}));
+  if(sql.includes('FROM public.work_orders'))return [
+    {id:'routine',title:'保養',cycle:'月'},{id:'test-cobie',title:'設備測試'},
+    {id:'wo-ABCD',caseType:'emergency',title:'網站通報'},{id:'wo-XYZ',caseType:'repair',title:'網站叫修'},
+    {id:'wo-same',caseType:'repair',title:' 保 養 '},{id:'wo-source',caseType:'emergency',title:'ＡＢＣ維護'}
+  ].map(t=>({payload:JSON.stringify(t)}));
+  if(sql.includes('FROM public.repair_tasks'))return [{payload:{id:'repair-123',title:'烽火台電源維修',createdByAccount:1}}];
+  if(sql.includes('FROM public.manual_emergencies'))return [{id:'manual-1',title:'手機通報'}];
+  if(sql.includes('FROM public.emergency_tasks'))return [...tasks,{id:'external',source:'partner',title:'外部通報'}].map(payload=>({payload}));
   if(sql.includes('FROM public.task_work_times'))return [
+    ...['external','missing','test-cobie','repair-123','wo-same','wo-source'].map(task_id=>({task_id,task_title:'舊計時',task_kind:'nonroutine',account:1,started_at:start,completed_at:start+1000,status:'done'})),
     {task_id:'sensor-0',task_title:'烽火台',task_kind:'nonroutine',account:1,employee_name:'人員',started_at:start,completed_at:start+70000,status:'done'},
     {task_id:'old',task_title:'【測試】烽火台黃燈｜舊資料',task_kind:'nonroutine',account:1,employee_name:'人員',started_at:start,completed_at:start+70000,status:'done'},
   ];
@@ -56,22 +67,25 @@ const fixtures=sql=>{
 };
 let deltaReads=0;
 const conn={async query(sql,args){
-  if(sql.includes('FROM public.users'))return fixtures(sql);
+  if(sql.includes('FROM public.routine_templates'))return [{name:'保養',source:'abc維護'}];
+  if(sql.includes('FROM public.users')||sql.includes('FROM public.manual_emergencies'))return fixtures(sql);
   if(sql.startsWith('SELECT version'))return [{version:1}];
   assert.match(sql,/FROM public.read_changes/);
   deltaReads++;
   return fixtures('FROM public.'+args[0]).map((row,i)=>({...row,id:String(i),record_id:String(i),change_version:1,deleted:false}));
 }};
 const route=fs.readFileSync(new URL('../src/routes/workTiming.js',import.meta.url),'utf8').replace(/^import .*;\r?\n/gm,'').replace('export const workTimingRouter','const workTimingRouter');
-const backend=vm.createContext({Router:express.Router,readCache:createReadCache(),requireSession(){},withDb:fn=>fn(conn),summarizeTiming,isBeaconTask,summarizeBeaconReports});
+const backend=vm.createContext({Router:express.Router,readCache:createReadCache(),requireSession(){},withDb:fn=>fn(conn),summarizeTiming,taskKind,isBeaconTask,summarizeBeaconReports});
 vm.runInContext(route+'\nglobalThis.router=workTimingRouter;',backend);
 const server=express().use('/api',backend.router).listen(0,'127.0.0.1');await new Promise(resolve=>server.once('listening',resolve));
 let data;
 try{
   const response=await fetch(`http://127.0.0.1:${server.address().port}/api/reports/task-durations`);
   assert.equal(response.status,200);data=await response.json();assert.equal(data.beaconReports.length,3);
-  assert.deepEqual(data.groups.map(group=>group.title).sort(),['保養','烽火台電源維修'].sort(),'sensor tasks are excluded from ordinary report groups');
+  assert.deepEqual(data.groups.map(group=>group.title).sort(),['保養','烽火台電源維修','網站通報','網站叫修','手機通報'].sort());
+  assert.equal(data.groups.find(g=>g.taskId==='repair-123').employees[0].totalMs,1000);
   const again=await (await fetch(response.url)).json();
+  assert.deepEqual(data.routineOrders.map(t=>t.id),['routine']);
   assert.deepEqual(again.groups,data.groups);
   assert.deepEqual(again.beaconReports,data.beaconReports);
   assert.equal(deltaReads,4,'unchanged report does not reload any of the four tables');

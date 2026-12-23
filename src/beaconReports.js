@@ -29,7 +29,8 @@ export function completedBeaconReports(tasks,now=Date.now()) {
 }
 
 // Three lamp-specific tasks share one history. Report each actual incident cycle once.
-export function summarizeBeaconReports(tasks) {
+export function summarizeBeaconReports(tasks,people=[]) {
+  const names=new Map(people.map(p=>[String(p.account),p.username]));
   const groups = new Map();
   const legacy = new Map();
   for (const task of tasks.filter(isBeaconTask)) {
@@ -42,7 +43,7 @@ export function summarizeBeaconReports(tasks) {
     const equipmentId = String(task.equipmentId || '未記錄設備');
     const sensorId = String(task.sensorId || '未記錄感測器');
     for (const event of Array.isArray(task.sensorCase?.history) ? task.sensorCase.history : []) {
-      if (!['signal', 'submit', 'reject', 'clear', 'maintenance_closed'].includes(event.type)) continue;
+      if (!['signal','assign','claim','submit','reject','clear','maintenance_closed'].includes(event.type)) continue;
       const cycle = Number(event.cycle), at = timestamp(event.at);
       if (!Number.isInteger(cycle) || cycle < 1 || at == null) continue;
       const key = JSON.stringify([equipmentId, sensorId, cycle]);
@@ -61,8 +62,12 @@ export function summarizeBeaconReports(tasks) {
         if (event.from === event.to) continue;
         level = event.to;
         timeline.push({ type: event === first ? 'received' : 'light_changed', at: event.at, from: event.from ?? null, level });
-      } else if(event.type==='maintenance_closed'){
-        timeline.push({type:'maintenance_closed',at:event.at,occurredAt:event.occurredAt,from:event.from,level:'MAINTENANCE'});
+      } else if (event.type === 'maintenance_closed') {
+        timeline.push({type:'maintenance_closed', at:event.at, occurredAt:event.occurredAt,
+          from:event.from, level:'MAINTENANCE'});
+      } else if(event.type==='assign'||event.type==='claim') {
+        timeline.push({type:event.type==='assign'?'assigned':'claimed',at:event.at,level,
+          handler:names.get(String(event.account))||null,operator:event.by||null});
       } else {
         const type = { submit: 'submitted', reject: 'review_rejected', clear: 'review_approved' }[event.type];
         timeline.push({ type, at: event.at, level: event.level ?? level, reviewer: event.by || null });
