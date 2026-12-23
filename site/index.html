@@ -2,6 +2,14 @@
 <html lang="zh-Hant">
   <head>
     <meta charset="UTF-8" />
+    <script>
+      if (location.protocol === 'file:' && !window.DISPATCH_API_BASE) {
+        location.replace('http://127.0.0.1:3001/index.html' + location.search + location.hash);
+      }
+      if (location.origin === 'http://127.0.0.1:3001' && !window.DISPATCH_API_BASE) {
+        window.DISPATCH_API_BASE = 'http://127.0.0.1:3000';
+      }
+    </script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#E60012" />
     <meta name="description" content="物業維修工單與自動派工管理平台" />
@@ -19,13 +27,6 @@
     <link rel="stylesheet" href="./operations.css">
     <script src="./operations.js" defer></script>
     <script src="./maintenance-master.js" defer></script>
-    <script>
-      // Double-clicking the local index uses the local API started by start-api.cmd.
-      // Hosted websites retain the configured Render API.
-      if (location.protocol === 'file:' && !window.DISPATCH_API_BASE) {
-        window.DISPATCH_API_BASE = 'http://127.0.0.1:3000';
-      }
-    </script>
     <script src="./app.js" defer></script>
   </body>
 </html>

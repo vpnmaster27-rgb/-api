@@ -1,5 +1,6 @@
 /* Web administrator emergency queue; partner credentials never enter the browser. */
-window.EmergencyPanel={mount(main,{apiBase}){
+window.EmergencyPanel={mount(main,{apiBase,renderBeaconReports}){
+  let completedSensors=[];
   let tasks=[],sensorTasks=[],people=[],busy=false,error='',filter='todo',pending=false;
   const e=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const labels={unassigned:'未分派',todo:'待接取',waiting_upload:'處理中',parts:'待料',done:'已完成'};
@@ -26,14 +27,15 @@ window.EmergencyPanel={mount(main,{apiBase}){
     if(!main.isConnected)return;
     tasks=tasks.filter(task=>(task.status!=='done'&&task.mobileStatus!=='done')||!Number(task.completedAt)||Date.now()<Number(task.completedAt)+14*86400000);
     const shown=tasks.filter(task=>(task.mobileStatus||task.status)===filter);
+    const closed=filter==='done'&&completedSensors.length?renderBeaconReports(completedSensors,'',true):'';
     main.innerHTML=`<section><div class="view-head"><div><h2>緊急異常任務</h2><p>目前操作身分：系統管理員</p></div></div>
-      <div class="toolbar">${Object.entries(labels).map(([key,label])=>`<button class="btn ${filter===key?'btn-primary':'btn-ghost'}" data-filter="${key}">${label}（${tasks.filter(t=>(t.mobileStatus||t.status)===key).length}）</button>`).join('')}<button class="btn btn-ghost" id="emergency-refresh">重新整理</button></div>
-      <p role="alert">${e(error)}</p>${renderSensors()}${shown.length?shown.map(task=>`<article class="card card-body" style="margin-bottom:16px"><h3>${e(task.title)}</h3><p>${e(task.location)} · ${e(labels[task.mobileStatus||task.status])}</p>
+      <div class="toolbar">${Object.entries(labels).map(([key,label])=>`<button class="btn ${filter===key?'btn-primary':'btn-ghost'}" data-filter="${key}">${label}（${tasks.filter(t=>(t.mobileStatus||t.status)===key).length+(key==='done'?completedSensors.length:0)}）</button>`).join('')}<button class="btn btn-ghost" id="emergency-refresh">重新整理</button></div>
+      <p role="alert">${e(error)}</p>${filter==='done'?closed:renderSensors()}${shown.length?shown.map(task=>`<article class="card card-body" style="margin-bottom:16px"><h3>${e(task.title)}</h3><p>${e(task.location)} · ${e(labels[task.mobileStatus||task.status])}</p>
       <p>事件：${e(task.externalEventId)} · 處理人：${e(task.assignedTo||'尚未接取')}</p><p style="white-space:pre-wrap">${e(task.description)}</p>
       ${(task.images||[]).filter(url=>/^https?:\/\//i.test(url)).map(url=>`<img src="${e(url)}" alt="現場照片" loading="lazy" style="max-width:240px;max-height:200px">`).join('')}
       ${task.status!=='done'?`<div class="toolbar"><select aria-label="出勤處理人" data-target="${e(task.id)}"><option value="">選擇出勤人員</option>${people.filter(p=>p.isPresent&&String(p.account)!==String(task.assignedToId)).map(p=>`<option value="${e(p.account)}">${e(p.username)}（${e(p.account)}）</option>`).join('')}</select><button class="btn btn-primary" data-transfer="${e(task.id)}" ${busy?'disabled':''}>${task.assignedToId==null?'分派':'轉派'}</button></div>`:''}
       ${task.status!=='done'&&task.assignedToId!=null?`<div class="toolbar">${task.mobileStatus==='todo'?`<button class="btn btn-primary" data-state="waiting_upload" data-id="${e(task.id)}" ${busy?'disabled':''}>開始處理</button>`:`<button class="btn btn-ghost" data-state="${task.mobileStatus==='parts'?'waiting_upload':'parts'}" data-id="${e(task.id)}" ${busy?'disabled':''}>${task.mobileStatus==='parts'?'恢復處理':'待料'}</button><button class="btn btn-primary" data-state="done" data-id="${e(task.id)}" ${busy?'disabled':''}>標記完成</button>`}</div>`:''}
-      <details><summary>處理歷程</summary>${(task.timeline||[]).map(item=>`<p>${e(new Date(item.time).toLocaleString())} ${e(item.text)}</p>`).join('')}</details></article>`).join(''):'<div class="card card-body">此分類目前沒有任務</div>'}</section>`;
+      <details><summary>處理歷程</summary>${(task.timeline||[]).map(item=>`<p>${e(new Date(item.time).toLocaleString())} ${e(item.text)}</p>`).join('')}</details></article>`).join(''):closed?'':'<div class="card card-body">此分類目前沒有任務</div>'}</section>`;
     main.querySelector('#emergency-refresh').onclick=()=>void refresh();
     const assigneeDrafts=new Map();
     main.querySelectorAll('[data-target]').forEach(select=>{
@@ -64,6 +66,21 @@ window.EmergencyPanel={mount(main,{apiBase}){
       const [incoming,roster]=await Promise.all([call('/api/web/emergencies'),call('/api/users')]);
       if(busy)return;
       tasks=incoming.tasks;sensorTasks=incoming.sensorTasks??[];people=roster.users;error='';
+      if(Array.isArray(incoming.completedSensorTasks)) completedSensors=incoming.completedSensorTasks;
+      else {
+        // Older API versions already expose the deduplicated cycles in reports.
+        try {
+          const {beaconReports}=await call('/api/reports/task-durations');
+          const now=Date.now(),offset=8*3600000;
+          completedSensors=beaconReports.filter(({approvedAt})=>{
+            if(!approvedAt||approvedAt>now)return false;
+            const expires=new Date(approvedAt+offset),month=expires.getUTCMonth();
+            expires.setUTCFullYear(expires.getUTCFullYear()+2);
+            if(expires.getUTCMonth()!==month)expires.setUTCDate(0);
+            return now<expires.getTime()-offset;
+          }).sort((a,b)=>b.approvedAt-a.approvedAt);
+        } catch { error='無法更新烽火台已完成案件，請重新整理。'; }
+      }
     }catch(err){error=err.message;}finally{pending=false;if(!main.contains(document.activeElement)||!document.activeElement?.matches('input,select'))draw();}
   }
   draw();void refresh();

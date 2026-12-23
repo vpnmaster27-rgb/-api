@@ -234,7 +234,14 @@
       name.value=row?.name??''; cycle.value=row?.cycle??cycles[0]; people.value=row?.people??1;
       minutes.type='number'; minutes.min='1'; minutes.step='1'; minutes.value=row?.manualMinutes??'';
       minutes.oninput=updateTotal;
-      searchBox.type='search';searchBox.placeholder='設備名稱、空間或標籤';
+      searchBox.type='search';searchBox.placeholder='設備名稱、類別、空間或標籤';
+      const table=el('table'), header=table.createTHead().insertRow(), rows=table.createTBody();
+      table.setAttribute('aria-label','選擇設備');
+      const headings=['選取','設備名稱','設備類別','所在空間','標籤編號','單台保養時間（分鐘）'];
+      for(const title of headings) {
+        const th=el('th',title); th.scope='col'; header.append(th);
+      }
+      pick.append(table);
       function updateTotal(){
         const checked=assets.filter(a=>selected.has(a.id));
         const missing=checked.filter(a=>a.maintenance_minutes==null);
@@ -245,16 +252,25 @@
           '請填寫預估時間，或選擇已設定工時的設備。');
       }
       function showAssets(){
-        pick.replaceChildren();
+        rows.replaceChildren();
+        pick.scrollTop=0;
         const query=searchBox.value.trim().toLowerCase();
         for(const a of assets) {
-          const text=[a.name,valueText('space_id',a),a.tag_number].filter(Boolean).join(' · ');
-          if(!text.toLowerCase().includes(query))continue;
+          const values=[a.name,valueText('category_id',a),valueText('space_id',a),a.tag_number];
+          if(!values.join(' ').toLowerCase().includes(query))continue;
+          const tr=rows.insertRow();
           const cb=el('input');cb.type='checkbox';cb.checked=selected.has(a.id);
+          cb.setAttribute('aria-label','選取 '+values.filter(Boolean).join('，'));
+          tr.insertCell().append(cb);
+          for(const value of values) tr.insertCell().textContent=value||'—';
+          tr.insertCell().textContent=a.maintenance_minutes??'待填';
+          tr.onclick=event=>{if(event.target!==cb)cb.click();};
           cb.onchange=()=>{if(cb.checked)selected.add(a.id);else selected.delete(a.id);updateTotal();};
-          const line=el('label');line.append(cb,document.createTextNode(text+'（'+(a.maintenance_minutes==null?'待填時間':a.maintenance_minutes+' 分鐘')+'）'));pick.append(line);
         }
-        if(!pick.childElementCount)pick.textContent='沒有符合的設備。';
+        if(!rows.rows.length) {
+          const empty=rows.insertRow().insertCell();
+          empty.colSpan=headings.length; empty.textContent='沒有符合的設備。';
+        }
       }
       searchBox.oninput=showAssets;pick.classList.add('mm-wide');estimate.className='mm-wide';
       body.append(field('名稱',name),field('週期',cycle),field('人數',people),field('發佈時間',time),

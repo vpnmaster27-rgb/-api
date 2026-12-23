@@ -12,8 +12,25 @@
 .mm-dialog h2 { margin:0 0 16px; }
 .mm-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(225px,100%),1fr)); gap:12px; }
 .mm-wide { grid-column:1/-1; }
-.mm-picker { max-height:240px; overflow:auto; border:1px solid #aeb9c6; padding:8px; border-radius:6px; }
-.mm-picker label { display:flex; align-items:baseline; gap:8px; padding:5px; }
+.mm-dialog:has(.mm-picker) { max-width:min(880px,94vw); box-sizing:border-box; }
+.mm-picker { min-width:0; max-height:clamp(220px,35vh,360px); overflow:auto; border:1px solid var(--border); border-radius:8px; }
+.mm-picker table { width:100%; min-width:700px; border-spacing:0; font-size:14px; table-layout:fixed; }
+.mm-picker th,.mm-picker td { padding:10px 8px; text-align:left; overflow-wrap:anywhere; border-bottom:1px solid var(--border); background:var(--surface); }
+.mm-picker :is(th,td)+:is(th,td) { border-left:1px solid var(--border); }
+.mm-picker th { position:sticky; top:0; z-index:2; background:var(--surface-2); font-size:13px; }
+.mm-picker th:first-child { width:52px; }
+.mm-picker th:last-child { width:104px; }
+.mm-picker tr>:first-child,.mm-picker tr>:last-child { text-align:center; }
+.mm-picker tbody tr:has(input) { cursor:pointer; }
+.mm-picker tbody tr:hover td { background:var(--surface-2); }
+.mm-picker tbody tr:has(:checked) td { background:var(--primary-soft); }
+.mm-picker input { width:17px; height:17px; margin:0; vertical-align:middle; cursor:pointer; accent-color:var(--primary); }
+@media (max-width:780px) {
+  .mm-dialog:has(.mm-picker) { padding:14px; }
+  .mm-picker tr>:first-child:not([colspan]),.mm-picker tr>:nth-child(2) { position:sticky; left:0; z-index:1; }
+  .mm-picker tr>:nth-child(2) { left:52px; box-shadow:2px 0 3px #0001; }
+  .mm-picker thead tr>th:nth-child(-n+2) { z-index:3; }
+}
 .mm-actions { justify-content:flex-end; margin-top:16px; }
 .mm-error { color:#b42737; }
 .mm-panel summary,.mm-dialog summary { cursor:pointer; }

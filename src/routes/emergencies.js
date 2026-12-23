@@ -1,6 +1,7 @@
 import {resolveLocation} from '../operations.js';
 import { Router } from 'express';
 import { keepTask } from '../taskRetention.js';
+import { completedBeaconReports } from '../beaconReports.js';
 import { withDb,withDispatchTransaction } from '../db.js';
 import { requireSession } from '../authSessions.js';
 import { syncCompletedTaskLogs } from '../taskLogSync.js';
@@ -61,14 +62,15 @@ emergenciesRouter.post('/emergencies/manual',run(async(req,res)=>{
   res.status(201).json({task});
 }));
 const listEmergencies=run(async(req,res)=>{
-  const rows=(await withDb(async c=>{
+  const allRows=await withDb(async c=>{
     const external=await readCache.rows(c,'emergency_tasks');
     if(req.webAdministrator||!(await c.query("SELECT to_regclass('public.manual_emergencies') AS name"))[0].name)return external;
     const manual=await c.query(`SELECT id,payload,revision,status,updated_at FROM public.manual_emergencies
       WHERE ($1 OR payload->>'assignedToId'=$2) AND (status!='DONE' OR updated_at>=$3)`,
       [req.authUser.supervisor===true,String(req.authUser.account),Date.now()-14*86400000]);
     return external.concat(manual);
-  })).filter(row=>{
+  });
+  const rows=allRows.filter(row=>{
     const task=row.payload;
     if(String(task.sensorTest)==='true'){
       if(String(task.sensorVisible)!=='true')return false;
@@ -83,6 +85,8 @@ const listEmergencies=run(async(req,res)=>{
   const tasks=rows.map(taskFrom).filter(task=>keepTask(task));
   const result={tasks:req.webAdministrator ? tasks : tasks.map(task=>forApp(task,req.authUser))};
   if(req.webAdministrator){
+    // Closed cycles live on the hidden lamp orders, even during a new alarm.
+    result.completedSensorTasks=completedBeaconReports(allRows.map(row=>row.payload));
     result.tasks=tasks.filter(task=>task.sensorTest!==true).map(forClient);
     // This Web list can be read without a session. Omit drafts, review notes, and employee data.
     result.sensorTasks=tasks.filter(task=>task.sensorTest===true).map(task=>({

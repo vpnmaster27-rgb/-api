@@ -13,6 +13,21 @@ const timestamp = value => {
   return Number.isFinite(time) && time > 0 ? time : null;
 };
 
+// Operational display only. Keep the original history for reports and event deduplication.
+export function completedBeaconReports(tasks,now=Date.now()) {
+  return summarizeBeaconReports(tasks).filter(({approvedAt})=>{
+    if(!approvedAt||approvedAt>now)return false;
+    const offset=8*3600000;
+    const expires=new Date(approvedAt+offset);
+    const month=expires.getUTCMonth();
+    expires.setUTCFullYear(expires.getUTCFullYear()+2);
+    if(expires.getUTCMonth()!==month)expires.setUTCDate(0);
+    return now<expires.getTime()-offset;
+  }).sort((a,b)=>b.approvedAt-a.approvedAt).map(report=>({
+    ...report,timeline:report.timeline.map(({type,at,level,from})=>({type,at,level,from}))
+  }));
+}
+
 // Three lamp-specific tasks share one history. Report each actual incident cycle once.
 export function summarizeBeaconReports(tasks) {
   const groups = new Map();
