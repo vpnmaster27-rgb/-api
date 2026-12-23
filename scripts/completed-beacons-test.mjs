@@ -25,3 +25,13 @@ const expires=Date.parse('2026-02-28T01:00:00+08:00');
 assert.equal(completedBeaconReports(leap,expires-1).length,1);
 assert.equal(completedBeaconReports(leap,expires).length,0);
 console.log('PASS: completed cycles, deduplication, two Taipei calendar years, leap day, privacy and ordinary retention');
+
+history.push({type:'maintenance_closed',cycle:4,level:'MAINTENANCE',from:'RED',at:now+1000,occurredAt:now+900});
+history.push({type:'signal',cycle:5,from:null,to:'FLASHING_RED',at:now+1500});
+const closed=completedBeaconReports(lamps,now+2000);
+assert.equal(closed[0].cycle,4);
+assert.equal(closed[0].approvedAt,null);
+assert.equal(closed[0].maintenanceAt,now+900);
+assert.equal(closed[0].durationMs,1000);
+assert.equal(closed[0].timeline.at(-1).type,'maintenance_closed');
+assert.equal(closed[0].timeline.at(-1).occurredAt,now+900);

@@ -2114,20 +2114,20 @@
   function renderBeaconReports(reports, query, completed=false) {
     if (!Array.isArray(reports)) return '<section class="duration-section"><h3>烽火台任務歷程</h3><div class="card card-body" role="status">目前無法取得烽火台歷程資料。</div></section>';
     const matches = reports.filter(report => String(report.title || "").toLocaleLowerCase().includes(query));
-    const eventLabels = { received: "收到需派發任務的信號", light_changed: "燈號變更", submitted: "送主管覆核", review_rejected: "主管覆核退回", review_approved: "主管覆核通過" };
+    const eventLabels = { received: "收到需派發任務的信號", light_changed: "燈號變更", submitted: "送主管覆核", review_rejected: "主管覆核退回", maintenance_closed: '改為維修燈，自動結案', review_approved: "主管覆核通過" };
     return `<section class="duration-section beacon-reports"><h3>${completed?'烽火台已完成案件（近兩年）':'烽火台任務歷程'}</h3>
-      <p class="duration-note">以同一設備、感測器及事件輪次呈現。總時長自首次收到派發信號起算，至主管覆核通過為止，包含等待、處理及覆核時間；所有時間均為台北時間。</p>
+      <p class="duration-note">以同一設備、感測器及事件輪次呈現。總時長自首次收到派發信號起算，至主管覆核通過或切換維修燈結案為止，包含等待、處理及覆核時間；所有時間均為台北時間。</p>
       ${matches.length ? matches.map(report => `<details class="card duration-task">
-        <summary>${escapeHtml(report.title)}${report.isTest ? ' <span class="cell-sub">（測試事件）</span>' : ''}${completed?'　'+beaconLight(report.initialLevel)+'　'+beaconTimestamp(report.approvedAt)+' 完成':''}</summary>
+        <summary>${escapeHtml(report.title)}${report.isTest ? ' <span class="cell-sub">（測試事件）</span>' : ''}${completed?'　'+beaconLight(report.initialLevel)+'　'+beaconTimestamp(report.maintenanceAt ?? report.approvedAt)+' 完成':''}</summary>
         <div class="card-body beacon-report-summary">
           <div>首次收到信號：${beaconTimestamp(report.receivedAt)}　${report.initialLevel == null ? '（當下燈號未記錄）' : beaconLight(report.initialLevel)}</div>
-          <div>主管覆核通過：${report.historyAvailable === false ? '未記錄' : report.approvedAt == null ? '尚未覆核完成' : beaconTimestamp(report.approvedAt)}</div>
-          <div><strong>開始至結束總時長：${report.historyAvailable === false ? '缺少歷程，無法計算' : report.approvedAt == null ? '尚未結束' : beaconDuration(report.durationMs)}</strong></div>
+          <div>${report.maintenanceAt ? '改為維修燈，自動結案：' + beaconTimestamp(report.maintenanceAt) : '主管覆核通過：' + (report.historyAvailable === false ? '未記錄' : report.approvedAt == null ? '尚未覆核完成' : beaconTimestamp(report.approvedAt))}</div>
+          <div><strong>開始至結束總時長：${report.historyAvailable === false ? '缺少歷程，無法計算' : (report.closedAt ?? report.approvedAt) == null ? '尚未結束' : beaconDuration(report.durationMs)}</strong></div>
           ${report.receivedAt == null ? '<div role="status">缺少首次信號紀錄，無法計算完整總時長。</div>' : ''}
         </div>
         ${report.historyAvailable === false ? '<div class="card-body" role="status">此舊版任務未保存可用的燈號及主管覆核歷程。</div>' : ''}
         <div class="table-wrap"><table class="data"><thead><tr><th>事件</th><th>時間</th><th>當下燈號</th>${completed?'':'<th>覆核人員</th>'}</tr></thead><tbody>
-          ${(report.timeline || []).map(event => `<tr><td>${eventLabels[event.type] || escapeHtml(event.type)}</td><td>${beaconTimestamp(event.at)}</td>
+          ${(report.timeline || []).map(event => `<tr><td>${eventLabels[event.type] || escapeHtml(event.type)}</td><td>${beaconTimestamp(event.occurredAt ?? event.at)}</td>
             <td>${event.type === 'light_changed' ? beaconLight(event.from) + ' → ' : ''}${beaconLight(event.level)}${event.type === 'review_approved' ? ' → 熄燈' : ''}</td>
             ${completed?'':'<td>'+(event.type.startsWith('review_') ? escapeHtml(event.reviewer || '未記錄') : '—')+'</td>'}</tr>`).join('')}
         </tbody></table></div></details>`).join('') : `<div class="card card-body">${query ? '沒有符合搜尋的烽火台任務。' : '目前尚無烽火台信號紀錄。'}</div>`}</section>`;

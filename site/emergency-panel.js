@@ -5,6 +5,7 @@ window.EmergencyPanel={mount(main,{apiBase,renderBeaconReports}){
   const e=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const labels={unassigned:'未分派',todo:'待接取',waiting_upload:'處理中',parts:'待料',done:'已完成'};
   const sensorLevels={YELLOW:'黃燈',FLASHING_RED:'閃紅燈',RED:'紅燈',MAINTENANCE:'維修燈'};
+  const lampRank={RED:3,FLASHING_RED:2,YELLOW:1};
   function renderSensors(){
     if(!sensorTasks.length)return '';
     return `<section aria-label="烽火台工單"><h3>烽火台工單</h3>
@@ -65,20 +66,21 @@ window.EmergencyPanel={mount(main,{apiBase,renderBeaconReports}){
     try{
       const [incoming,roster]=await Promise.all([call('/api/web/emergencies'),call('/api/users')]);
       if(busy)return;
-      tasks=incoming.tasks;sensorTasks=incoming.sensorTasks??[];people=roster.users;error='';
+      tasks=incoming.tasks;sensorTasks=(incoming.sensorTasks??[]).filter(task=>task.level!=='MAINTENANCE').sort((a,b)=>(lampRank[b.level]??0)-(lampRank[a.level]??0));people=roster.users;error='';
       if(Array.isArray(incoming.completedSensorTasks)) completedSensors=incoming.completedSensorTasks;
       else {
         // Older API versions already expose the deduplicated cycles in reports.
         try {
           const {beaconReports}=await call('/api/reports/task-durations');
           const now=Date.now(),offset=8*3600000;
-          completedSensors=beaconReports.filter(({approvedAt})=>{
+          completedSensors=beaconReports.filter(report=>{
+            const approvedAt=report.closedAt??report.approvedAt;
             if(!approvedAt||approvedAt>now)return false;
             const expires=new Date(approvedAt+offset),month=expires.getUTCMonth();
             expires.setUTCFullYear(expires.getUTCFullYear()+2);
             if(expires.getUTCMonth()!==month)expires.setUTCDate(0);
             return now<expires.getTime()-offset;
-          }).sort((a,b)=>b.approvedAt-a.approvedAt);
+          }).sort((a,b)=>(b.closedAt??b.approvedAt)-(a.closedAt??a.approvedAt));
         } catch { error='無法更新烽火台已完成案件，請重新整理。'; }
       }
     }catch(err){error=err.message;}finally{pending=false;if(!main.contains(document.activeElement)||!document.activeElement?.matches('input,select'))draw();}

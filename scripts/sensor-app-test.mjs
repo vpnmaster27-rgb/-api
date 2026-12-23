@@ -76,16 +76,19 @@ test('text and a decodable photo are both mandatory; lower levels never interrup
     assert.equal(result.level,'RED');
   }
   const maintenance=await signal('MAINTENANCE');
-  assert.equal(maintenance.phase,'in_progress');
+  assert.equal(maintenance.phase,'done');
+  assert.equal(maintenance.level,null);
+  assert.equal(maintenance.history.at(-1).type,'maintenance_closed');
   assert.equal(maintenance.photoId,'photo-id');
   assert.equal(maintenance.worker.account,123);
-  assert.deepEqual(maintenance.orders.filter(o=>o.visible).map(o=>o.level),['MAINTENANCE']);
-  for(const level of ['YELLOW','FLASHING_RED','RED']){
-    assert.equal((await signal(level,'lower-'+level)).level,'MAINTENANCE');
-  }
-  const submitted=await act(worker,'submit',maintenance.revision,{text:'再次確認',photo});
-  await act(boss,'approve',submitted.revision);
+  assert.equal(maintenance.orders.some(o=>o.visible),false);
+  assert.equal((await signal('MAINTENANCE')).revision,maintenance.revision);
+  await assert.rejects(act(boss,'approve',review.revision),{status:409});
   const next=await signal('YELLOW','new-cycle');
+  assert.equal(next.cycle,maintenance.cycle+1);
+  assert.notEqual(next.caseId,maintenance.caseId);
+  assert.equal(next.phase,'awaiting_assignment');
+  assert.equal(next.acceptedAt,null);
   assert.equal(next.level,'YELLOW');
   assert.equal(next.photoId,null);
   assert.equal(next.draft,'');

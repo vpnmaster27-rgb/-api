@@ -62,7 +62,7 @@ export function createOperationsRouter(read = withDb, write = withDispatchTransa
             const events = (row?.history || [])
               .filter((e) => String(e.cycle) === req.query.cycle)
               .map((e) => ({
-                occurred_at: e.at,
+                occurred_at: e.type === 'maintenance_closed' ? e.occurredAt ?? e.at : e.at,
                 action: e.type,
                 operator_name: e.by || e.account,
                 status: e.to || e.level,

@@ -15,16 +15,16 @@ const timestamp = value => {
 
 // Operational display only. Keep the original history for reports and event deduplication.
 export function completedBeaconReports(tasks,now=Date.now()) {
-  return summarizeBeaconReports(tasks).filter(({approvedAt})=>{
-    if(!approvedAt||approvedAt>now)return false;
+  return summarizeBeaconReports(tasks).filter(({closedAt})=>{
+    if(!closedAt||closedAt>now)return false;
     const offset=8*3600000;
-    const expires=new Date(approvedAt+offset);
+    const expires=new Date(closedAt+offset);
     const month=expires.getUTCMonth();
     expires.setUTCFullYear(expires.getUTCFullYear()+2);
     if(expires.getUTCMonth()!==month)expires.setUTCDate(0);
     return now<expires.getTime()-offset;
-  }).sort((a,b)=>b.approvedAt-a.approvedAt).map(report=>({
-    ...report,timeline:report.timeline.map(({type,at,level,from})=>({type,at,level,from}))
+  }).sort((a,b)=>b.closedAt-a.closedAt).map(report=>({
+    ...report,timeline:report.timeline.map(({type,at,level,from,occurredAt})=>({type,at,level,from,occurredAt}))
   }));
 }
 
@@ -42,7 +42,7 @@ export function summarizeBeaconReports(tasks) {
     const equipmentId = String(task.equipmentId || '未記錄設備');
     const sensorId = String(task.sensorId || '未記錄感測器');
     for (const event of Array.isArray(task.sensorCase?.history) ? task.sensorCase.history : []) {
-      if (!['signal', 'submit', 'reject', 'clear'].includes(event.type)) continue;
+      if (!['signal', 'submit', 'reject', 'clear', 'maintenance_closed'].includes(event.type)) continue;
       const cycle = Number(event.cycle), at = timestamp(event.at);
       if (!Number.isInteger(cycle) || cycle < 1 || at == null) continue;
       const key = JSON.stringify([equipmentId, sensorId, cycle]);
@@ -61,6 +61,8 @@ export function summarizeBeaconReports(tasks) {
         if (event.from === event.to) continue;
         level = event.to;
         timeline.push({ type: event === first ? 'received' : 'light_changed', at: event.at, from: event.from ?? null, level });
+      } else if(event.type==='maintenance_closed'){
+        timeline.push({type:'maintenance_closed',at:event.at,occurredAt:event.occurredAt,from:event.from,level:'MAINTENANCE'});
       } else {
         const type = { submit: 'submitted', reject: 'review_rejected', clear: 'review_approved' }[event.type];
         timeline.push({ type, at: event.at, level: event.level ?? level, reviewer: event.by || null });
@@ -69,12 +71,14 @@ export function summarizeBeaconReports(tasks) {
     }
     const approvals = timeline.filter(event => event.type === 'review_approved');
     const approvedAt = approvals.at(-1)?.at ?? null;
+    const maintenance = timeline.find(e=>e.type==='maintenance_closed');
+    const closedAt = maintenance?.at ?? approvedAt;
     const receivedAt = first?.at ?? null;
     return {
       id, equipmentId: group.equipmentId, sensorId: group.sensorId, cycle: group.cycle, isTest: group.isTest,
       title: `烽火台｜${group.equipmentId}｜${({ VOLTAGE: '電壓感測器', CURRENT: '電流感測器' })[group.sensorId] || stationPoint(group.sensorId) || group.sensorId}｜第 ${group.cycle} 次事件`,
-      receivedAt, initialLevel: first?.to ?? null, approvedAt,
-      durationMs: receivedAt != null && approvedAt != null && approvedAt >= receivedAt ? approvedAt - receivedAt : null,
+      receivedAt, initialLevel: first?.to ?? null, approvedAt, closedAt, maintenanceAt:maintenance?.occurredAt ?? maintenance?.at ?? null,
+      durationMs: receivedAt != null && closedAt != null && closedAt >= receivedAt ? closedAt - receivedAt : null,
       timeline,
     };
   });

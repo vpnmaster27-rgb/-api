@@ -10,7 +10,7 @@ export const testEquipment = 'DEMO-01';
 export const testAccount = 115070;
 const sensors = { VOLTAGE: '電壓感測器', CURRENT: '電流感測器' };
 const levels = { YELLOW: '黃燈', FLASHING_RED: '閃紅燈', RED: '紅燈' };
-// Keep the three existing order IDs. Maintenance takes the red slot until cleared.
+// Maintenance ends the current cycle; it never occupies a visible lamp slot.
 const priority = ['YELLOW','FLASHING_RED','RED','MAINTENANCE'];
 const prefix = 'SENSOR-LIVE-TEST';
 const key = (sensor, level) => `${stationPoint(sensor) ? 'SENSOR-TPE' : prefix}-${sensor}-${level}`;
@@ -102,7 +102,7 @@ async function save(conn, rows, state, now) {
   for (const row of rows) {
     const redSlot = ['RED','MAINTENANCE'].includes(row.payload.sensorLevel);
     const sensorLevel = redSlot ? (level === 'MAINTENANCE' ? 'MAINTENANCE' : 'RED') : row.payload.sensorLevel;
-    const visible = sensorLevel === level;
+    const visible = sensorLevel === level && level !== 'MAINTENANCE';
     const station = row.payload.stationBeacon;
     const label = sensorLevel === 'RED' ? '紅燈' : station ? '保養燈（藍色）' : '維修燈';
     const notes = phase === 'review' ? (station ? '待主管覆核' : '待主管覆核（測試）') : state.reviewNote ?? '';
@@ -138,8 +138,34 @@ async function applySignal(conn, rows, body) {
     check(prior.to === body.level, 'eventId 已用於不同燈號。');
     return 'duplicate';
   }
-  if (body.occurredAt != null && (body.occurredAt < state.signalAt || body.occurredAt <= state.completedAt))
+  // Compare station events on their source clock, not the server's receipt time.
+  const maintenanceEnd = state.phase === 'done' && state.closeReason === 'maintenance';
+  if (body.occurredAt != null && (body.occurredAt < state.signalAt || (!maintenanceEnd && body.occurredAt <= state.completedAt)))
     return 'stale';
+  if (body.level === 'MAINTENANCE') {
+    const active = Boolean(state.level);
+    const event = {
+      type:active ? 'maintenance_closed' : 'ignored', at:now, cycle:active ? state.cycle : 0,
+      eventId:body.eventId, from:state.level, to:'MAINTENANCE', level:'MAINTENANCE',
+      occurredAt:body.occurredAt, source:body.source,
+    };
+    if (active) {
+      Object.assign(state, {phase:'done', level:null, completedAt:now, closeReason:'maintenance'});
+    }
+    state.history.push(event);
+    if (body.occurredAt != null) state.signalAt = body.occurredAt;
+    for (const row of rows) delete row.payload.stationReview;
+    await save(conn, rows, state, now);
+    return active ? 'applied' : 'no_active_order';
+  }
+  // Old installations could leave a maintenance lamp open. Close its cycle
+  // at the original transition before accepting a fresh alarm.
+  if (state.level === 'MAINTENANCE') {
+    const last = state.history.findLast(e=>e.cycle===state.cycle && e.type==='signal' && e.to==='MAINTENANCE');
+    state.history.push({type:'maintenance_closed',at:last?.at ?? now,cycle:state.cycle,
+      occurredAt:last?.occurredAt,from:last?.from,to:'MAINTENANCE',level:'MAINTENANCE'});
+    state.level = null;
+  }
   if (state.level && priority.indexOf(body.level) <= priority.indexOf(state.level)) {
     // Deduplicate delayed retries even after approval without invalidating an open form.
     const ignored = { type:'ignored', occurredAt:body.occurredAt, at:now, cycle:state.cycle, eventId:body.eventId, to:body.level };
@@ -150,7 +176,7 @@ async function applySignal(conn, rows, body) {
   }
   if (!state.level) {
     Object.assign(state, initial(), {
-      history: state.history, cycle: state.cycle + 1, startedAt: now, worker: null,
+      history: state.history, cycle: state.cycle + 1, caseId: randomUUID(), closeReason:null, startedAt: now, worker: null,
       photoId: null, assignedBy: null, acceptedAt: null, completedAt: null, reviewNote: '',
       phase: 'awaiting_assignment',
     });
@@ -163,7 +189,7 @@ async function applySignal(conn, rows, body) {
     state.signalAt = body.occurredAt;
     for (const row of rows) delete row.payload.stationReview;
   }
-  state.history.push({ type:'signal', at:now, cycle:state.cycle, eventId:body.eventId, from:state.level, to:body.level, ...origin });
+  state.history.push({ type:'signal', at:now, cycle:state.cycle, eventId:body.eventId, caseId:state.caseId, from:state.level, to:body.level, ...origin });
   state.level = body.level;
   await save(conn, rows, state, now);
   return 'applied';
@@ -322,9 +348,9 @@ export async function sensorOverview(conn) {
   const completed = await conn.query(`SELECT payload->>'sensorId' AS sensor,
     payload#>'{sensorCase,history}' AS history FROM public.emergency_tasks
     WHERE payload->>'stationBeacon'='true' AND payload->>'sensorLevel'='YELLOW'
-    AND payload#>'{sensorCase,history}' @> '[{"type":"clear"}]'::jsonb`);
+    AND (payload#>'{sensorCase,history}' @> '[{"type":"clear"}]'::jsonb OR payload#>'{sensorCase,history}' @> '[{"type":"maintenance_closed"}]'::jsonb)`);
   const records = completed.map(({sensor,history}) => {
-    const closed = new Set(history.filter(e=>e.type==='clear').map(e=>e.cycle));
+    const closed = new Set(history.filter(e=>e.type==='clear'||e.type==='maintenance_closed').map(e=>e.cycle));
     return {equipmentId:stationEquipment, sensorId:sensor, history:history.filter(e=>closed.has(e.cycle))};
   });
   return { equipmentId: testEquipment, sensors: [...results,...records], activeLights: results.filter(item => item.level)

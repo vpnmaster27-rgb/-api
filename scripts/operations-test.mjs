@@ -176,8 +176,15 @@ try {
         sensorCase: {
           phase: 'review',
           history: [
-            { type: 'signal', cycle: 1, at: 1000 },
+            { type: 'signal', cycle: 1, at: 1000, to: 'YELLOW' },
+            { type: 'assign', cycle: 1, at: 1100 },
+            { type: 'claim', cycle: 1, at: 1200 },
+            { type: 'submit', cycle: 1, at: 1600 },
             { type: 'reject', cycle: 1, at: 2000, note: '需補照片' },
+            { type: 'submit', cycle: 1, at: 2200 },
+            { type: 'ignored', cycle: 1, at: 2300, to: 'YELLOW' },
+            { type: 'signal', cycle: 1, at: 2500, from: 'YELLOW', to: 'RED' },
+            { type: 'submit', cycle: 1, at: 2700 },
             { type: 'clear', cycle: 1, at: 3000 },
             { type: 'signal', cycle: 2, at: 4000 },
           ],
@@ -185,13 +192,35 @@ try {
       }),
     ]);
   }
+  const closedAt=Date.now()-1000;
+  await db.query('INSERT INTO emergency_tasks(id,payload) VALUES(gen_random_uuid(),$1)',[
+    JSON.stringify({sensorLevel:'YELLOW',sensorTest:true,sensorVisible:false,sensorId:'closed',
+      equipmentId:'TPE-STATION',sensorCase:{phase:'done',history:[
+        {type:'signal',cycle:1,from:null,to:'RED',at:closedAt-2000},
+        {type:'claim',cycle:1,account:101,at:closedAt-1000},
+        {type:'maintenance_closed',cycle:1,level:'MAINTENANCE',at:closedAt,occurredAt:closedAt-50}
+      ]}})
+  ]);
+  const personal=await call('emergencies/sensor-completions');
+  assert.equal(personal.sensors.length,1);
+  assert.equal(personal.sensors[0].history.at(-1).type,'maintenance_closed');
+  const web=await call('web/emergencies');
+  assert.equal(web.completedSensorTasks[0].maintenanceAt,closedAt-50);
+  assert.equal(web.completedSensorTasks[0].approvedAt,null);
   const alarms = (await ops('report?kind=emergency')).rows.filter((r) => r.cycle);
-  assert.equal(alarms.length, 2);
+  assert.equal(alarms.length, 3);
+  const maintenance=alarms.find(a=>a.title.includes('closed'));
+  assert.equal(maintenance.elapsed,1000);
+  assert.equal(maintenance.done,true);
   assert.deepEqual((await ops('report?kind=beacon')).rows, alarms);
   assert.deepEqual((await ops('report?kind=partner')).rows.map((r) => r.title), ['警報']);
   assert.deepEqual((await call('web/emergencies')).sensorTasks.map((t) => t.level), ['RED']);
-  assert.equal(alarms.find((a) => a.done).alarmDuration, 2000);
-  assert.equal((await ops('history/emergency/' + alarms[0].id + '?cycle=1')).events[1].detail.reason, '需補照片');
+  assert.equal(alarms.find((a) => a.acceptedAt===1200).alarmDuration, 2000);
+  assert.equal(alarms.find((a) => a.at===3000).acceptedAt, 1200);
+  assert.equal(alarms.find((a) => a.at===3000).elapsed, 800);
+  assert.equal(alarms.find((a) => !a.done).acceptedAt, null);
+  const events = (await ops('history/emergency/' + alarms.find(a=>a.at===3000).id + '?cycle=1')).events;
+  assert.equal(events.find(e=>e.action==='reject').detail.reason, '需補照片');
   token = (await call('login', { account: 103, password: 'test' })).token;
   assert.equal((await ops('master')).editable, false);
   assert.equal((await ops('report?kind=manual')).rows.length, 1);

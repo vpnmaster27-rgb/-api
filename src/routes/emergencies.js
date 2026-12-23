@@ -73,7 +73,7 @@ const listEmergencies=run(async(req,res)=>{
   const rows=allRows.filter(row=>{
     const task=row.payload;
     if(String(task.sensorTest)==='true'){
-      if(String(task.sensorVisible)!=='true')return false;
+      if(String(task.sensorVisible)!=='true'||task.sensorLevel==='MAINTENANCE')return false;
       if(req.webAdministrator)return true;
       return canHandleSensor(req.authUser) && (task.assignedToId==null ||
         String(task.assignedToId)===String(req.authUser.account) ||
@@ -83,6 +83,12 @@ const listEmergencies=run(async(req,res)=>{
       ||(task.assignedToId==null&&['OPEN','UNASSIGNED'].includes(row.status));
   }).sort((a,b)=>Number(b.updated_at)-Number(a.updated_at)||String(a.id).localeCompare(String(b.id)));
   const tasks=rows.map(taskFrom).filter(task=>keepTask(task));
+  // Also order older clients that render the response as-is.
+  const rank={RED:3,FLASHING_RED:2,YELLOW:1};
+  const beacons=tasks.filter(t=>t.sensorTest===true)
+    .sort((a,b)=>(rank[b.sensorLevel]??0)-(rank[a.sensorLevel]??0));
+  let index=0;
+  for(let i=0;i<tasks.length;i++)if(tasks[i].sensorTest===true)tasks[i]=beacons[index++];
   const result={tasks:req.webAdministrator ? tasks : tasks.map(task=>forApp(task,req.authUser))};
   if(req.webAdministrator){
     // Closed cycles live on the hidden lamp orders, even during a new alarm.
@@ -92,13 +98,32 @@ const listEmergencies=run(async(req,res)=>{
     result.sensorTasks=tasks.filter(task=>task.sensorTest===true).map(task=>({
       title:task.title,equipmentId:task.equipmentId,sensorId:task.sensorId,level:task.sensorLevel,
       status:task.mobileStatus,phase:task.sensorCase?.phase,assigned:task.assignedToId!=null,
-      signals:(task.sensorCase?.history||[]).filter(event=>event.type==='signal'&&event.from!==event.to)
+      signals:(task.sensorCase?.history||[]).filter(event=>event.cycle===task.sensorCase.cycle&&event.type==='signal'&&event.from!==event.to)
         .map(({at,from,to})=>({at,from,to})),
     }));
   }
   res.set('Cache-Control','no-store').json(result);
 });
 emergenciesRouter.get('/emergencies',listEmergencies);
+// Only return this worker's closed cycles. No access to the test control API is needed.
+emergenciesRouter.get('/emergencies/sensor-completions',run(async(req,res)=>{
+  if(!canHandleSensor(req.authUser))repairError(403,'沒有查看烽火台紀錄的權限');
+  const rows=await withDb(c=>readCache.rows(c,'emergency_tasks'));
+  const sensors=[];
+  for(const {payload:p} of rows){
+    if(!p.sensorTest || p.sensorLevel!=='YELLOW')continue;
+    const owners=new Map(),closed=new Set();
+    const history=p.sensorCase?.history || [];
+    for(const event of history){
+      if(['claim','assign'].includes(event.type)) owners.set(event.cycle,event.account);
+      if(['clear','maintenance_closed'].includes(event.type) && Date.now()-event.at<14*86400000 &&
+          String(owners.get(event.cycle))===String(req.authUser.account))closed.add(event.cycle);
+    }
+    if(closed.size)sensors.push({equipmentId:p.equipmentId,sensorId:p.sensorId,
+      history:history.filter(e=>closed.has(e.cycle)&&['claim','assign','submit','clear','maintenance_closed'].includes(e.type))});
+  }
+  res.set('Cache-Control','no-store').json({sensors});
+}));
 emergenciesRouter.get('/emergencies/photos/:id',run(async(req,res)=>{
   const user=req.authUser;
   if(!canHandleSensor(user))repairError(403,'沒有查看照片的權限');

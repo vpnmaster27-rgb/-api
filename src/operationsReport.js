@@ -47,6 +47,27 @@ export function stats(rows, now = Date.now()) {
     transfers: rows.reduce((n, r) => n + r.transfers, 0),
   };
 }
+// Match the App clock. Only a claim starts work. A submission pauses it until
+// rejection or a higher lamp sends the same case back for more work.
+function sensorTiming(events, end) {
+  let acceptedAt = null, submittedAt = null, pausedMs = 0;
+  for (const event of events) {
+    const at = positive(event.at);
+    if (!at) continue;
+    if (event.type === 'claim') acceptedAt ??= at;
+    if (!acceptedAt || at < acceptedAt) continue;
+    if (event.type === 'submit') submittedAt ??= at;
+    if (submittedAt && (event.type === 'reject' ||
+        (event.type === 'signal' && event.from !== event.to))) {
+      pausedMs += Math.max(0, at - submittedAt);
+      submittedAt = null;
+    }
+    if (event.type === 'clear' || event.type === 'maintenance_closed') break;
+  }
+  if (submittedAt && end) pausedMs += Math.max(0, end.at - submittedAt);
+  return { acceptedAt, pausedMs };
+}
+
 // Each physical point has three backing orders with the same event stream.
 // Use a single stream and split it by alarm cycle, including completed cycles.
 export function sensorCycles(p, id) {
@@ -60,7 +81,7 @@ export function sensorCycles(p, id) {
   for (const [cycle, events] of groups) {
     const start = events.find((e) => e.type === 'signal');
     if (!start) continue;
-    const end = events.find((e) => e.type === 'clear');
+    const end = events.find((e) => e.type === 'clear' || e.type === 'maintenance_closed');
     const state = end ? 'done' : p.sensorCase.phase;
     const r = summarize(
       'emergency',
@@ -68,6 +89,7 @@ export function sensorCycles(p, id) {
         facilityId: p.facilityId,
         building: p.building,
         createdAt: start.at,
+        ...sensorTiming(events, end),
         title: (p.stationBeacon ? '烽火台 ' : '測試烽火台 ') + p.sensorId + ' · 第 ' + cycle + ' 次',
         status: state,
         completedAt: end?.at,

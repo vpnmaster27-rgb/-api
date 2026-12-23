@@ -24,12 +24,14 @@
     parts: '等待材料',
     pending: '待派工',
     progress: '處理中',
+    MAINTENANCE: '維修燈',
     review: '待覆核',
     idle: '待命',
     unassigned: '未指派',
     uploaded: '已上傳',
   };
   const actions = {
+    maintenance_closed: '改為維修燈，自動結案',
     clear: '覆核解除',
     reject: '覆核退回',
     submit: '送審',
