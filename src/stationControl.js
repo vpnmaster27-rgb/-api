@@ -1,4 +1,4 @@
-import { stationPoint, stationLevel } from './taipeiBeacon.js';
+import { stationPoint, stationLevel, isWaterPoint } from './taipeiBeacon.js';
 import { repairError } from './repairTasks.js';
 
 const origin = 'https://taipei-station-beacon.skhb-6200.chatgpt.site';
@@ -43,6 +43,8 @@ export async function clearStationLamp({sensor, level, occurredAt}, {
   }
 
   let current = await read();
+  if (current.lamp !== 'green' && (isWaterPoint(sensor) || current.source === 'water'))
+    fail('水質異常須先在烽火台完成人工複核，轉綠後請再次覆核工單。');
   // A previous attempt may have reached the station but lost its response.
   if (current.lamp !== 'green') {
     if (current.lamp === 'maintenance') {
@@ -51,7 +53,7 @@ export async function clearStationLamp({sensor, level, occurredAt}, {
       current = await read();
     }
     if (current.lamp !== 'green') {
-      if (current.source === 'water' || ['ph','chlorine','endpoint'].includes(sensor))
+      if (current.source === 'water')
         fail('水質異常須先在烽火台完成人工複核，轉綠後請再次覆核工單。');
       if (!stationLevel(current.lamp)) fail(changed);
       if (!actions.length && (stationLevel(current.lamp) !== level || Number(current.at) > occurredAt))

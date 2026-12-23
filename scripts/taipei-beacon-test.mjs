@@ -32,7 +32,7 @@ test('reject invalid credentials, ignore tests, simulations and irrelevant light
   assert.equal((await call({to:'green'})).ignored,'unhandled_light');
 });
 
-test('one group per key, preserve priority, deduplicate, isolate units and reject conflicting ids',async()=>{
+function memoryStation(){
   const rows=new Map();
   const conn={async query(sql,args){
     if(sql.startsWith('SELECT id,payload'))return args[0].map(id=>rows.get(id)).filter(Boolean);
@@ -43,6 +43,38 @@ test('one group per key, preserve priority, deduplicate, isolate units and rejec
     if(sql.startsWith('UPDATE public.emergency_tasks'))return [];
     throw Error(sql);
   }};
+  return {rows,conn};
+}
+test('water notifications create separate coliform and E. coli incidents through the receiver',async()=>{
+  const {rows,conn}=memoryStation();
+  const token=randomBytes(32).toString('hex');
+  const receiver=beaconReceiver(fn=>fn(conn),createHash('sha256').update(token).digest('hex'));
+  const send=async(key,to,eventId)=>{
+    let result;
+    const response={set(){},status(code){assert.fail('unexpected HTTP '+code);},json(value){result=value;}};
+    await receiver({params:{token},body:{...sample,key,to,eventId,source:'water'}},response,e=>{throw e;});
+    return result;
+  };
+  const active=()=>[...rows.values()].map(r=>r.payload).filter(p=>p.sensorVisible);
+  assert.equal((await send('ecoli','green','normal')).ignored,'unhandled_light');
+  assert.equal(rows.size,0);
+  for(const [key,name] of [['coliform','大腸桿菌群'],['ecoli','大腸桿菌']]){
+    assert.equal((await send(key,'red','alarm-'+key)).result,'applied');
+    assert.equal((await send(key,'red','alarm-'+key)).result,'duplicate');
+    assert.equal((await send(key,'yellow','lower-'+key)).result,'ignored_priority');
+    const task=active().find(t=>t.sensorId===key);
+    assert.equal(task.title,'【台北車站】烽火台紅燈｜'+name);
+    assert.equal(task.sensorCase.phase,'awaiting_assignment');
+  }
+  assert.equal(active().length,2);
+  assert.equal((await send('coliform','maintenance','close')).result,'applied');
+  assert.deepEqual(active().map(t=>t.sensorId),['ecoli']);
+  await send('coliform','flashRed','again');
+  assert.equal(active().find(t=>t.sensorId==='coliform').sensorCase.cycle,2);
+  assert.equal(active().find(t=>t.sensorId==='ecoli').sensorCase.cycle,1);
+});
+test('one group per key, preserve priority, deduplicate, isolate units and reject conflicting ids',async()=>{
+  const {rows,conn}=memoryStation();
   const send=change=>receiveStationSignal(conn,parseBeaconEvent({...sample,...change}));
   assert.equal(await send({}),'applied');
   assert.equal(await send({}),'duplicate');

@@ -49,6 +49,20 @@ test('no blind clear for water, unknown points, changed alarms or invalid creden
   assert.deepEqual(calls,[]);
   for(const status of [401,403,409,500])await assert.rejects(station('red',status).clear(),{status:422});
 });
+test('water points require green even if source is missing and never send control commands',async()=>{
+  for(const key of ['ecoli','coliform','ph','chlorine','endpoint']){
+    for(const lamp of ['yellow','flashRed','red','maintenance','green']){
+      const request=async(url,options)=>{
+        assert.ok(url.endsWith('/api/lamps'));
+        assert.equal(options.method??'GET','GET');
+        return Response.json({lamps:{[key]:{lamp}}});
+      };
+      const check=clearStationLamp({sensor:key,level:'MAINTENANCE',occurredAt:10},{request,token:'fixture'});
+      if(lamp==='green')assert.deepEqual((await check).actions,[]);
+      else await assert.rejects(check,/人工複核/);
+    }
+  }
+});
 test('missing point, network failure or successful POST without green cannot complete',async()=>{
   for(const readings of [[null],[Error('offline')],['red','red'],['red',Error('lost response')]])
     await assert.rejects(station(...readings).clear(),{status:422});
