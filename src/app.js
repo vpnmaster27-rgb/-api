@@ -2,7 +2,8 @@ import 'dotenv/config';
 import {createOperationsRouter} from './routes/operations.js';
 import express from 'express';
 import cors from 'cors';
-import { rateLimit } from 'express-rate-limit';
+import { isIP } from 'node:net';
+import { ipKeyGenerator, rateLimit } from 'express-rate-limit';
 import { authRouter } from './routes/auth.js';
 import { usersRouter } from './routes/users.js';
 import { systemRouter } from './routes/system.js';
@@ -16,13 +17,32 @@ import { beaconReceiver } from './routes/taipeiBeacon.js';
 import { healthCheck, withDispatchTransaction } from './db.js';
 import { createMaintenanceRouter } from './routes/maintenanceMaster.js';
 
+// Only Render's public ingress sits behind Cloudflare. Do not trust arbitrary
+// leftmost X-Forwarded-For entries or enable proxy trust on local servers.
+function rateKey(req) {
+  if (process.env.RENDER === 'true') {
+    const edgeIp = req.get('cf-connecting-ip')?.trim();
+    if (req.get('cf-ray') && isIP(edgeIp)) return ipKeyGenerator(edgeIp);
+    const lastHop = req.get('x-forwarded-for')?.split(',').pop().trim();
+    if (isIP(lastHop)) return ipKeyGenerator(lastHop);
+  }
+  return ipKeyGenerator(req.socket.remoteAddress);
+}
+
+function quota(windowMs, limit, options = {}) {
+  return rateLimit({
+    windowMs, limit, keyGenerator: rateKey,
+    standardHeaders: 'draft-8', legacyHeaders: false, ...options,
+  });
+}
+
 export function createApp() {
   const app = express();
 
   app.disable('x-powered-by');
   // Keep bursts from the notifier separate from App logins and polling.
   app.post('/api/beacon/taipei/:token',
-    rateLimit({ windowMs: 60000, limit: 240, legacyHeaders: false }),
+    quota(60000, 240),
     express.json({ limit: '16kb' }), beaconReceiver(withDispatchTransaction));
 
   // The current complete maintenance dataset is about 1 MB with COBie details.
@@ -33,20 +53,18 @@ export function createApp() {
   app.use(
     cors({
       origin: allowed === '*' ? '*' : allowed.split(',').map((s) => s.trim()),
-      exposedHeaders: ['ETag'],
+      exposedHeaders: ['ETag', 'RateLimit', 'RateLimit-Policy', 'Retry-After'],
     }),
   );
 
-  // 全站基本限流，登入端點再套一層較嚴格的限制
-  app.use(
-    '/api',
-    rateLimit({
-      windowMs: 15 * 60 * 1000,
-      limit: 300,
-      standardHeaders: 'draft-8',
-      legacyHeaders: false,
-    }),
-  );
+  // Only the equipment overview has an independent polling budget.
+  const general = quota(15 * 60000, 3000);
+  const sensorStatus = quota(60000, 120);
+  app.use('/api', (req, res, next) => {
+    const statusRead = (req.method === 'GET' || req.method === 'HEAD') &&
+      /^\/sensors\/[^/]+\/?$/i.test(req.path);
+    return (statusRead ? sensorStatus : general)(req, res, next);
+  });
 
   app.get('/api/health', async (_req, res, next) => {
     try {
@@ -73,11 +91,7 @@ export function createApp() {
 
   app.use(
     '/api',
-    rateLimit({
-      windowMs: 60 * 1000,
-      limit: 10,
-      standardHeaders: 'draft-8',
-      legacyHeaders: false,
+    quota(60000, 10, {
       skip: (req) => ['/health','/session/resume','/session/logout','/devices/bind'].includes(req.path),
     }),
   );
