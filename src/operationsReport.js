@@ -22,7 +22,7 @@ export function summarize(kind, p, id, assets = []) {
     assets: [...new Set([...assets, ...(Array.isArray(p.assetIds) ? p.assetIds : []), p.assetId].filter(Boolean))],
     person: p.assignedTo || p.technicianName,
     done,
-    status: p.sensorCase?.phase || p.mobileStatus || p.status,
+    status: kind==='maintenance'&&!done&&p.status==='vendor'?'vendor':p.sensorCase?.phase || p.mobileStatus || p.status,
     date: kind === 'maintenance' ? scheduledAt || created : created || positive(p.sensorCase?.startedAt),
     created,
     acceptedAt: start,

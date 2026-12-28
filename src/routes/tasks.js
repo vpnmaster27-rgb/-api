@@ -80,6 +80,9 @@ async function upsertTask(conn, task, catalog, completions, mutation) {
     savedTask = stampTask(savedTask, mutation.time, mutation.operator);
   }
   if (previous) {
+    // Older App clients map any in-progress work to progress when saving other fields.
+    if (mutation?.fromApp && previous.status==='vendor' && savedTask.status==='progress'
+      && ['waiting_upload','uploaded'].includes(savedTask.mobileStatus)) savedTask.status='vendor';
     if (previous.autoAssignment) {
       savedTask.autoAssignment = previous.autoAssignment;
       // A stale employee snapshot must not turn a supervisor's unassigned task
@@ -171,7 +174,7 @@ function isOverdueForApp(task, now = Date.now()) {
     ? 'done'
     : (task.mobileStatus || (() => {
       if (!task.technicianId && task.status === 'pending') return 'unassigned';
-      if (task.status === 'parts') return 'waiting_upload';
+      if (task.status === 'parts'||task.status === 'vendor') return 'waiting_upload';
       return 'todo';
     })());
   const supervisorPending = task.assignmentSource === 'manual' && task.assignedSupervisor === true && status === 'todo';
@@ -336,7 +339,7 @@ tasksRouter.put('/tasks/:id', async (req, res, next) => {
     const time = mutationTime(req.body?.clientModifiedAt);
     const operator = req.body?.source === 'app' ? String(req.body.actor || 'App 使用者').slice(0,100) : WEB_OPERATOR;
     const savedTask=await withDispatchTransaction((conn) => upsertTask(conn, dispatchedTask, undefined, completions,{
-      time,operator,expectedExisting:true,
+      time,operator,expectedExisting:true,fromApp:req.body.source==='app',
     }));
     if (completions.length) await syncCompletedTaskLogs();
     res.set('Cache-Control', 'no-store');

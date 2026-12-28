@@ -20,6 +20,7 @@
   const states = {
     done: '已完成',
     waiting_upload: '處理中',
+    vendor: '轉派廠商處理中',
     todo: '待接單',
     parts: '等待材料',
     pending: '待派工',

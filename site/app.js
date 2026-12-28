@@ -40,13 +40,15 @@
   };
 
   const STATUS = {
-    pending: { label: "待派工", color: "#f59e0b", next: ["progress", "parts", "done"] },
-    progress: { label: "處理中", color: "#3b82f6", next: ["parts", "done"] },
-    parts: { label: "待上傳", color: "#8b5cf6", next: ["progress", "done"] },
+    pending: { label: "待派工", color: "#f59e0b", next: ["progress", "vendor", "parts", "done"] },
+    progress: { label: "處理中", color: "#3b82f6", next: ["vendor", "parts", "done"] },
+    vendor: { label: "轉派廠商處理中", color: "#00848c", next: ["progress", "parts", "done"] },
+    parts: { label: "待上傳", color: "#8b5cf6", next: ["progress", "vendor", "done"] },
     done: { label: "已完成", color: "#10b981", next: [] },
   };
 
 
+  const isActiveStatus = status => ["progress","vendor","parts"].includes(status);
   const TECH_STATUS = {
     available: { label: "可派", cls: "badge-soft-green" },
     off: { label: "休假", cls: "badge-soft-gray" },
@@ -527,7 +529,7 @@
       const wo = getWO(woId);
       if (!wo || !STATUS[newStatus]) throw new Error("找不到工單或狀態不正確");
       const mobileStatus = newStatus === "done" ? "done"
-        : newStatus === "progress" || newStatus === "parts" ? "waiting_upload"
+        : isActiveStatus(newStatus) ? "waiting_upload"
         : wo.technicianId ? "todo" : "unassigned";
       const payload = { ...wo, status: newStatus, mobileStatus,
         completedAt: newStatus === "done" ? time : null,
@@ -783,7 +785,7 @@
     const wos = siteOrders();
     const totalAll = wos.length;
     const categoryCounts = new Map(), overdue = [];
-    let pending = 0, active = 0, parts = 0, done = 0, warn = 0;
+    let pending = 0, active = 0, parts = 0, vendor = 0, done = 0, warn = 0;
     for (const w of wos) {
       const sla = slaState(w);
       categoryCounts.set(w.category, (categoryCounts.get(w.category) || 0) + 1);
@@ -792,7 +794,8 @@
       // 逾期仍列入待派工與類別統計，從總工單及處理中扣除。
       if (sla === "late") { overdue.push(w); continue; }
       if (sla === "warn") warn++;
-      if (w.status === "progress" || w.status === "parts") active++;
+      if (isActiveStatus(w.status)) active++;
+      if (w.status === "vendor") vendor++;
       if (w.status === "parts") parts++;
     }
     const late = overdue.length, total = totalAll - late;
@@ -850,11 +853,11 @@
             <span class="stat-value">${pending}</span>
             <span class="stat-delta">尚未指派技師</span>
           </button>
-          <button class="stat-card tone-purple" type="button" data-metric="progress" title="查看處理中與待上傳工單">
+          <button class="stat-card tone-purple" type="button" data-metric="progress" title="查看處理中、轉派廠商處理中與待上傳工單">
             <span class="stat-ico">🔧</span>
             <span class="stat-label">處理中</span>
             <span class="stat-value">${active}</span>
-            <span class="stat-delta">含待上傳 ${parts} 件（不含逾期）</span>
+            <span class="stat-delta">含廠商處理 ${vendor} 件、待上傳 ${parts} 件（不含逾期）</span>
           </button>
           <button class="stat-card tone-green" type="button" data-metric="done" title="查看已完成工單">
             <span class="stat-ico">✅</span>
@@ -940,7 +943,7 @@
       list = list.filter((w) => monthKeyOf(workOrderStartAt(w)) === f.month);
     }
     if (f.status === "active") {
-      list = list.filter((w) => w.status === "progress" || w.status === "parts");
+      list = list.filter((w) => isActiveStatus(w.status));
     } else if (f.status !== "all") {
       list = list.filter((w) => w.status === f.status);
     }
@@ -970,7 +973,7 @@
     const main = $("#main");
     const list = filteredWOs();
     const catOptions = Object.keys(CATEGORIES).map((c) => `<option value="${c}" ${state.filter.category === c ? "selected" : ""}>${CATEGORIES[c].label}</option>`).join("");
-    const statusOptions = `<option value="active" ${state.filter.status === "active" ? "selected" : ""}>處理中（含待上傳）</option>` +
+    const statusOptions = `<option value="active" ${state.filter.status === "active" ? "selected" : ""}>處理中（含廠商、待上傳）</option>` +
       Object.keys(STATUS).map((s) => `<option value="${s}" ${state.filter.status === s ? "selected" : ""}>${STATUS[s].label}</option>`).join("");
     const monthKeys = new Set(db.workOrders.map((w) => monthKeyOf(workOrderStartAt(w))).filter(Boolean));
     monthKeys.add(monthKeyOf(now));
@@ -1202,7 +1205,7 @@
     const main = $("#main");
     const list = filteredWOs();
     const catOptions = Object.keys(CATEGORIES).map((c) => `<option value="${c}" ${state.filter.category === c ? "selected" : ""}>${CATEGORIES[c].label}</option>`).join("");
-    const statusOptions = `<option value="active" ${state.filter.status === "active" ? "selected" : ""}>處理中（含待上傳）</option>` +
+    const statusOptions = `<option value="active" ${state.filter.status === "active" ? "selected" : ""}>處理中（含廠商、待上傳）</option>` +
       Object.keys(STATUS).map((s) => `<option value="${s}" ${state.filter.status === s ? "selected" : ""}>${STATUS[s].label}</option>`).join("");
     const monthKeys = new Set(db.workOrders.map((w) => monthKeyOf(workOrderStartAt(w))).filter(Boolean));
     monthKeys.add(monthKeyOf(now));
@@ -1328,6 +1331,7 @@
 
   function kanbanStatus(wo) {
     if (wo.status === "done" || wo.mobileStatus === "done") return "done";
+    if (wo.status === "vendor") return "vendor";
     // 轉移只更換處理人；App 接取前仍屬待派工。
     if (wo.mobileStatus === "todo" || wo.mobileStatus === "unassigned") return "pending";
     // App 接取後 web status 為 progress；保留明確設定的待上傳狀態。
@@ -1348,6 +1352,7 @@
       { key: "late", color: "var(--danger)" },
       { key: "pending", color: "#f59e0b" },
       { key: "progress", color: "#3b82f6" },
+      { key: "vendor", color: STATUS.vendor.color },
       { key: "parts", color: "#8b5cf6" },
       { key: "done", color: "#10b981" },
     ];
@@ -1657,6 +1662,7 @@
               <span><i style="background:#eab308" aria-hidden="true"></i>未分派、未接取</span>
               <span><i style="background:var(--purple)" aria-hidden="true"></i>待上傳</span>
               <span><i style="background:var(--info)" aria-hidden="true"></i>未完成</span>
+              <span><i style="background:var(--vendor)" aria-hidden="true"></i>轉派廠商處理中</span>
               <span><i style="background:var(--success)" aria-hidden="true"></i>已完成</span>
               <span><i style="background:var(--danger)" aria-hidden="true"></i>已逾期</span>
             </div>
@@ -2141,7 +2147,7 @@
       : {name:'任務名稱',status:'狀態',month:'排程月份',person:'目前處理人',cycle:'週期'};
     const lights={YELLOW:'黃燈',FLASHING_RED:'閃紅燈',RED:'紅燈',MAINTENANCE:'維修燈'};
     const orders={cycle:['日','週','月','季','半年','年'],lamp:Object.values(lights),
-      status:['待派工','待接取','處理中','待上傳','待主管覆核','已逾期','已完成']};
+      status:['待派工','待接取','處理中','轉派廠商處理中','待上傳','待主管覆核','已逾期','已完成']};
     const rows=records.map(task=>{
       const date=beacon?task.receivedAt:task.startAt||task.createdAt;
       const at=new Date(date||0).getTime()||0;

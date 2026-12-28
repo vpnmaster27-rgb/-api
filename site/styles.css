@@ -12,6 +12,9 @@
   --primary-300: #F3A3AB;
   --primary-400: #F17882;
   --primary: #E60012;
+  --vendor: #00848c;
+  --vendor-soft: #d7f4f4;
+  --vendor-ink: #006068;
   --primary-600: #B8000E;
   --primary-700: #99000C;
   --primary-ink: #99000C;
@@ -379,6 +382,7 @@ button.stat-card:focus-visible { outline: 2px solid var(--primary); outline-offs
 .badge::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 18%, transparent); }
 .badge-status-pending { background: var(--warning-soft); color: #b45309; }
 .badge-status-progress { background: var(--info-soft); color: var(--info-ink); }
+.badge-status-vendor { background:var(--vendor-soft); color:var(--vendor-ink); }
 .badge-status-parts { background: var(--purple-soft); color: #6d28d9; }
 .badge-status-done { background: var(--success-soft); color: #047857; }
 .badge-soft-blue { background: var(--info-soft); color: var(--info-ink); }
@@ -491,7 +495,7 @@ table.data tbody tr:last-child td { border-bottom: none; }
 }
 
 /* ---------- 看板 ---------- */
-.kanban { display: grid; grid-template-columns: repeat(5, minmax(210px, 1fr)); gap: 16px; align-items: start; overflow-x: auto; }
+.kanban { display: grid; grid-template-columns: repeat(6, minmax(210px, 1fr)); gap: 16px; align-items: start; overflow-x: auto; }
 .kanban-col {
   background: var(--surface-2); border: 1px solid var(--border);
   border-radius: var(--radius); min-height: 240px;
@@ -691,6 +695,8 @@ table.data tbody tr:last-child td { border-bottom: none; }
 .cal-bar.cont-r { border-top-right-radius: 0; border-bottom-right-radius: 0; }
 .cal-bar.st-pending { background: color-mix(in srgb, #eab308 16%, var(--surface)); border-left-color: #eab308; }
 .cal-bar.st-progress { background: var(--info-soft); border-left-color: var(--info); }
+.cal-bar.st-vendor,.cal-event.st-vendor { background:var(--vendor-soft); border-left-color:var(--vendor); color:var(--vendor-ink); }
+.cal-dot.st-vendor { background:var(--vendor); }
 .cal-bar.st-parts { background: var(--purple-soft); border-left-color: var(--purple); }
 .cal-bar.st-done { background: var(--success-soft); border-left-color: var(--success); }
 .cal-bar.is-overdue { background: var(--danger-soft); border-left-color: var(--danger); color: var(--danger); }

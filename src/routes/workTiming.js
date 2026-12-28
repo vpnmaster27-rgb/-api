@@ -89,7 +89,7 @@ async function storeRecord(conn,record,user,logs){
   if(task&&owner&&modifiedAt>(task.lastModifiedAt||0)&&(!existing||existing.revision<record.revision)&&!existing?.completed_at){
     // Never let an older start/upload retry undo a completed work order.
     if(record.clientModifiedAt || task.status!=='done'||record.status==='done'){
-      const updated={...task,lastModifiedAt:modifiedAt,lastModifiedBy:user.username,mobileStatus:record.status,status:record.status==='done'?'done':'progress',
+      const updated={...task,lastModifiedAt:modifiedAt,lastModifiedBy:user.username,mobileStatus:record.status,status:record.status==='done'?'done':task.status==='vendor'?'vendor':'progress',
         acceptedAt:record.startedAt,completedAt:record.completedAt,
         timeline:[...(task.timeline||[]),{time:record.completedAt||record.startedAt||Date.now(),text:`${user.username}：${record.status==='done'?'標記完成':record.status==='uploaded'?'已上傳':'接取任務'}`} ]};
       await conn.query('UPDATE public.work_orders SET payload=$1,updated_at=$2 WHERE id=$3',[JSON.stringify(updated),Date.now(),task.id]);
