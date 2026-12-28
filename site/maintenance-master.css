@@ -35,3 +35,14 @@
 .mm-error { color:#b42737; }
 .mm-panel summary,.mm-dialog summary { cursor:pointer; }
 
+.mm-import { overflow-wrap:anywhere; }
+.mm-import h3 { font-size:16px; margin:18px 0 4px; }
+.mm-import ol,.mm-import ul { margin:6px 0; padding-left:24px; }
+.mm-import li { padding:10px 0; border-bottom:1px solid var(--border,#ddd); }
+.mm-import li div { color:var(--text-muted,#526173); font-size:14px; }
+.mm-import .mm-actions { position:sticky; bottom:-22px; background:var(--surface,#fff); padding:12px 0; }
+.mm-panel td .btn+.btn { margin:4px; }
+.mm-tools a.btn { text-decoration:none; }
+.wo-form-preview { margin-top:14px; padding:12px; background:var(--surface-2); border-radius:10px; overflow-wrap:anywhere; }
+.wo-form-preview summary { font-weight:600; cursor:pointer; }
+.wo-form-preview ol { padding-left:22px; }

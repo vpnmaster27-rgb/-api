@@ -42,7 +42,7 @@
     const response=await fetch(base+'/api/web/maintenance/'+path,{cache:'no-store',signal:AbortSignal.timeout(65000),...options});
     if(!response.ok) {
       const body=await response.json().catch(()=>({}));
-      throw new Error(response.status===404?'API 找不到主檔端點，請確認已連到新版 API。':body.message||'無法讀取主檔（HTTP '+response.status+'）');
+      throw Object.assign(new Error(response.status===404?'API 找不到主檔端點，請確認已連到新版 API。':body.message||'無法讀取主檔（HTTP '+response.status+'）'),{errors:body.errors,status:response.status});
     }
     return response.status===204?null:response.json();
   }
@@ -64,7 +64,7 @@
     return {body,dialog};
   }
 
-  async function mount(host,base,view) {
+  async function mount(host,base,view,onImported) {
     const panel=el('section',null,'card card-body mm-panel');
     const status=el('p','正在讀取主檔…'), toolbar=el('div',null,'mm-tools'), results=el('div',null,'table-wrap');
     status.setAttribute('role','status'); panel.append(toolbar,status,results); host.replaceChildren(panel);
@@ -113,7 +113,67 @@
       }
       const input=el('input'); input.type='search';input.placeholder=view==='catalog'?'輸入名稱、位置或編號':'輸入任務或設備名稱';input.value=search;
       input.oninput=()=>{search=input.value;list();}; toolbar.append(field('搜尋',input));
-      if(view==='routines') toolbar.append(button('新增例行任務',()=>editRoutine(),true));
+      if(view==='routines'){
+        const file=el('input');file.type='file';file.accept='.xlsx';file.hidden=true;
+        file.onchange=()=>{const book=file.files[0];file.value='';if(book)void importBook(book);};
+        const download=el('a','下載空白表格','btn');
+        download.href=base+'/api/web/maintenance/forms/template';
+        download.download='例行任務表單.xlsx';
+        toolbar.append(file,download,button('匯入表單',()=>file.click()),button('新增例行任務',()=>editRoutine(),true));
+      }
+    }
+    function formDialog(title){
+      const dialog=el('dialog',null,'mm-dialog mm-import');
+      const content=el('div'),actions=el('div',null,'mm-actions');
+      dialog.append(el('h2',title),content,actions);
+      dialog.addEventListener('close',()=>dialog.remove(),{once:true});
+      panel.append(dialog);dialog.showModal();
+      return {dialog,content,actions};
+    }
+    function preview(host,group){
+      const list=el('ol');
+      for(const q of group.questions){
+        const li=el('li');
+        li.append(el('strong',q.label+(q.unit?'（'+q.unit+'）':'')),el('div',[q.type,q.target,q.method,q.options.join('、')].filter(Boolean).join(' · ')));
+        list.append(li);
+      }
+      host.append(el('h3',group.name+'　'+group.questions.length+' 題'),list);
+    }
+    async function importBook(file){
+      const {dialog,content,actions}=formDialog('匯入例行任務表單');
+      const url='?facility='+encodeURIComponent(facility);
+      const opts={method:'POST',headers:{'Content-Type':'application/octet-stream'},body:file};
+      const close=button('返回',()=>dialog.close());
+      function showError(error,writing=false){
+        dialog.oncancel=null;
+        const uncertain=writing&&(!error.status||error.status>=500);
+        content.replaceChildren(el('p',uncertain?'未能確認寫入結果，請重新讀取後再核對。':error.message,'mm-error'));
+        if(error.errors){
+          const list=el('ul');
+          for(const msg of error.errors)list.append(el('li',msg));
+          content.append(list);
+        }
+        actions.replaceChildren(close);close.focus();
+      }
+      content.append(el('p','正在核對 '+file.name+' 的工項、對象與題目…'));
+      try{
+        if(!/\.xlsx$/i.test(file.name)||file.size>4*1024*1024)throw Error('請選擇 4 MB 以內的 .xlsx 檔案。');
+        const {forms,token}=await request(base,'forms/preview'+url,opts);
+        if(!dialog.open)return;
+        const building=catalog.facilities.rows.find(r=>r.id===facility)?.name;
+        content.replaceChildren(el('p',building+' · '+forms.length+' 個工項。每張同名工單都需個別填寫，包含日後派發的工單。'));
+        const replacing=forms.filter(f=>f.previous&&f.previous!==f.version);
+        if(replacing.length)content.append(el('p','將替換以下工項的題目，已完成的填答紀錄會保留。'+replacing.map(f=>f.name).join('、'),'mm-error'));
+        forms.forEach(f=>preview(content,f));
+        actions.append(close,button('確認匯入',async()=>{
+          dialog.oncancel=e=>e.preventDefault();
+          actions.replaceChildren(el('span','正在匯入…'));
+          try{
+            const data=await request(base,'forms/import'+url+'&token='+token,opts);
+            dialog.close();onImported?.(facility,forms);await reload('已匯入 '+data.count+' 個工項，共 '+data.total+' 題。');
+          }catch(error){showError(error,true);}
+        },true));close.focus();
+      }catch(error){showError(error);}
     }
     function list() {
       const table=el('table',null,'data'), head=table.createTHead().insertRow(), body=table.createTBody();
@@ -172,7 +232,13 @@
             const details=el('details'); details.append(el('summary',row.assetIds.length+' 台設備'),el('p',v));td.append(details);
           } else td.textContent=v===''?(view==='catalog'&&columns[section][i]==='maintenance_minutes'?'待填':'—'):v;
         });
-        tr.insertCell().append(button('編輯',()=>view==='catalog'?editRow(row):editRoutine(row)));
+        const ops=tr.insertCell();
+        ops.append(button('編輯',()=>view==='catalog'?editRow(row):editRoutine(row)));
+        if(view==='routines'&&row.form)ops.append(button('表單（'+row.form.questions.length+' 題）',()=>{
+          const {dialog,content,actions}=formDialog('表單內容');
+          preview(content,{name:row.name,questions:row.form.questions});
+          actions.append(button('關閉',()=>dialog.close()));
+        }));
       }
       results.replaceChildren(table);
       status.textContent=count?'顯示 '+count+' 筆，共 '+items.length+' 筆。':'沒有符合條件的資料。';

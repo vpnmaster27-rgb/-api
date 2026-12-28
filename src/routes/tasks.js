@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
-import { Router } from 'express';
+import {attachForms,submitForm,readAnswers,requireSubmission} from '../routineForms.js';
+import { Router, json } from 'express';
 import { keepTask } from '../taskRetention.js';
 import { requireSession } from '../authSessions.js';
 import { takeOverWorkOrder } from '../supervisorTakeover.js';
@@ -12,6 +13,18 @@ import { assertLatestMutation, mutationTime, stampTask, WEB_OPERATOR } from '../
 import {readCache} from '../readCache.js';
 
 export const tasksRouter = Router();
+
+tasksRouter.put('/tasks/:id/form',requireSession,json({type:'application/vnd.dispatch.form+json',limit:'24mb'}),async(req,res,next)=>{
+  try{
+    await submitForm(withDb,withDispatchTransaction,req.params.id,req.authUser,req.body);
+    res.json({saved:true});
+  }catch(e){if(e.status)return res.status(e.status).json({message:e.message});next(e);}
+});
+tasksRouter.get('/tasks/:id/form',requireSession,async(req,res,next)=>{
+  try{
+    res.set('Cache-Control','no-store').json(await withDb(conn=>readAnswers(conn,req.params.id,req.authUser)));
+  }catch(e){if(e.status)return res.status(e.status).json({message:e.message});next(e);}
+});
 
 tasksRouter.post('/tasks/:id/takeover',requireSession,async(req,res,next)=>{
   try{
@@ -41,10 +54,10 @@ const validId = (id) => typeof id === 'string' && id.length > 0 && id.length <= 
 const validTask = (task) => task && typeof task === 'object' && !Array.isArray(task)
   && validId(String(task.id ?? ''));
 
-/** 表單內容僅供 App 當次填寫，不送回或保存到後端。 */
+// 表單與答案走獨立端點，不接受工單 payload 回寫。
 function withoutFormData(task) {
   if (!task || typeof task !== 'object' || Array.isArray(task)) return task;
-  const { formData: _formData, clientModifiedAt: _time, source: _source, actor: _actor, ...savedTask } = task;
+  const { routineForm: _form, formData: _formData, clientModifiedAt: _time, source: _source, actor: _actor, ...savedTask } = task;
   return { ...savedTask, dispatchTime:savedTask.dispatchTime??DEFAULT_DISPATCH_TIME, dueAt: taskDeadlineAt(savedTask) };
 }
 
@@ -59,7 +72,7 @@ async function readTasks(conn, visible) {
     }
   });
   // Visibility depends only on the work order, never the appended COBie details.
-  return hydrateAssetTasks(conn,visible ? tasks.filter(visible) : tasks);
+  return attachForms(conn,await hydrateAssetTasks(conn,visible ? tasks.filter(visible) : tasks));
 }
 
 async function upsertTask(conn, task, catalog, completions, mutation) {
@@ -113,6 +126,7 @@ async function upsertTask(conn, task, catalog, completions, mutation) {
       else savedTask[key] = previous[key];
     }
   }
+  if(savedTask.status==='done'||savedTask.mobileStatus==='done')await requireSubmission(conn,previous);
   const updated = await conn.query(
     `INSERT INTO public.work_orders (id, payload, updated_at)
      VALUES ($1, $2, $3)
@@ -343,6 +357,7 @@ tasksRouter.put('/tasks/:id', async (req, res, next) => {
     }));
     if (completions.length) await syncCompletedTaskLogs();
     res.set('Cache-Control', 'no-store');
-    res.json({ task: savedTask });
+    const [updated]=await withDb(conn=>attachForms(conn,[savedTask]));
+    res.json({ task: updated });
   } catch (err) { next(err); }
 });

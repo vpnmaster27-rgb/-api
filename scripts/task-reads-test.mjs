@@ -22,6 +22,7 @@ test('task validators include transfers and equipment, and App filtering preserv
   let revision=1, equipment=1, reads=0;
   pool.query=async(sql,args)=>{
     reads++;
+    if(sql.includes('to_regclass'))return {rows:[{ready:false}]};
     if(sql.includes('read_revisions') && Array.isArray(args[0]))return {rows:args[0].map(source=>({source,version:source==='assets'?equipment:1}))};
     if(sql.includes('read_revisions'))return {rows:[{version:revision}]};
     if(sql.includes('read_changes'))return {rows:orders.map((o,i)=>({record_id:o.id,id:o.id,updated_at:100-i,payload:JSON.stringify(o)}))};
@@ -46,7 +47,7 @@ test('task validators include transfers and equipment, and App filtering preserv
   const same=await conditional(initial);
   assert.equal(same.status,204);
   assert.equal(await same.text(),'');
-  assert.equal(reads,3,'only existing revision queries on an unchanged poll');
+  assert.equal(reads,4,'revision queries and form availability without rereading work orders');
   const app=await fetch(url+'/app');
   assert.deepEqual((await app.json()).tasks,[data.tasks[0],data.tasks[4]]);
   const pollApp=()=>fetch(url+'/app',{headers:{'If-None-Match':app.headers.get('etag')}});

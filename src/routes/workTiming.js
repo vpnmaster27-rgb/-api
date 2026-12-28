@@ -1,3 +1,4 @@
+import {requireSubmission} from '../routineForms.js';
 import { Router } from 'express';
 import { withDb, withDispatchTransaction } from '../db.js';
 import { requireSession } from '../authSessions.js';
@@ -81,6 +82,7 @@ async function storeRecord(conn,record,user,logs){
     task=await handOverToSupervisor(conn,task,record,user,modifiedAt);
     owner=true;
   }
+  if(task&&owner&&record.status==='done'&&!existing?.completed_at&&!superseded)await requireSubmission(conn,task);
   await conn.query(`INSERT INTO public.task_work_times(id,task_id,task_title,task_kind,account,employee_name,started_at,completed_at,revision,status,paused_ms,paused_at)
     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) ON CONFLICT(id) DO UPDATE SET completed_at=EXCLUDED.completed_at,revision=EXCLUDED.revision,status=EXCLUDED.status,paused_ms=EXCLUDED.paused_ms,paused_at=EXCLUDED.paused_at,received_at=NOW()
     WHERE task_work_times.revision<EXCLUDED.revision AND task_work_times.completed_at IS NULL`,

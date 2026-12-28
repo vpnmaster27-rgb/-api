@@ -681,7 +681,14 @@
       reports: renderReports,
       operations: () => window.Operations.mount($("#main"),API_BASE),
       buildingMaster: () => window.MaintenanceMaster.mount($("#main"), API_BASE, "catalog"),
-      routineOverview: () => window.MaintenanceMaster.mount($("#main"), API_BASE, "routines"),
+      routineOverview: () => window.MaintenanceMaster.mount($("#main"), API_BASE, "routines", (facility, forms) => {
+        const byName=new Map(forms.map(({name,version,questions})=>[name,{version,questions}]));
+        for(const task of db.workOrders){
+          if(task.propertyId!==facility||!byName.has(task.title)||task.status==='done')continue;
+          task.routineForm=byName.get(task.title);
+        }
+        remoteTasks.version=undefined;
+      }),
       rules: renderRules,
     };
     (renderers[view] || renderDashboard)();
@@ -1118,6 +1125,9 @@
         ${wo.itemNo != null ? `<div class="kv"><span class="k">工項編號</span><span class="v">${wo.itemNo}</span></div>` : ""}
         <div class="kv"><span class="k">問題描述</span><span class="v" style="white-space:pre-line">${escapeHtml(wo.description || "—")}</span></div>
         ${typeof wo.photo === 'string' && /^data:image\/(jpeg|png|webp);base64,/.test(wo.photo) ? `<div class="kv"><span class="k">案件照片</span><img src="${escapeHtml(wo.photo)}" alt="案件照片" style="max-width:100%;max-height:300px;object-fit:contain"></div>` : ""}
+        ${wo.routineForm?.questions?.length ? `<details class="wo-form-preview"><summary>填寫表單（${wo.routineForm.questions.length} 題）</summary>
+          <p>由處理人在 App 逐單填寫並上傳。</p>
+          <ol>${wo.routineForm.questions.map(q=>`<li>${escapeHtml(q.label)} · ${escapeHtml([q.method,q.unit,q.options.join('、'),q.target].filter(Boolean).join(' ／ '))}</li>`).join('')}</ol></details>` : ""}
         ${wo.notes ? `<div class="kv"><span class="k">備註</span><span class="v" style="white-space:pre-line">${escapeHtml(wo.notes)}</span></div>` : ""}
 
         <div style="margin-top:16px">

@@ -1,4 +1,5 @@
-import { Router } from 'express';
+import {blankForm,parseFile,importForms,loadForms} from '../routineForms.js';
+import { Router, raw } from 'express';
 import { withDb, withDispatchTransaction } from '../db.js';
 
 import {readCache} from '../readCache.js';
@@ -30,7 +31,7 @@ function extraFields(section, source) {
 }
 
 export async function listRoutines(conn) {
-  return conn.query(`SELECT t.id,t.name,t.facility_id AS "facilityId", f.name AS "facilityName",t.cycle,t.people,t.source,
+  const rows=await conn.query(`SELECT t.id,t.name,t.facility_id AS "facilityId", f.name AS "facilityName",t.cycle,t.people,t.source,
       ids."assetIds", ids.missing, t.legacy_minutes AS "legacyMinutes",
       t.xmin::text AS revision,t.dispatch_time AS "dispatchTime",t.manual_minutes AS "manualMinutes",
       t.edited,(t.explicit_assets OR t.legacy_minutes IS NULL) AS "explicitAssets",
@@ -46,6 +47,7 @@ export async function listRoutines(conn) {
           SELECT 1 FROM public.maintenance_asset_rules r WHERE r.facility_id=t.facility_id
           AND r.enabled AND r.task_title=t.name AND r.category_id=a.category_id)))
     ) ids ORDER BY array_position(ARRAY['日','週','月','季','半年','年'],t.cycle),t.name`);
+  return loadForms(conn,rows);
 }
 
 export function createMaintenanceRouter(read=withDb, write=withDispatchTransaction) {
@@ -55,10 +57,21 @@ export function createMaintenanceRouter(read=withDb, write=withDispatchTransacti
     catch(error) {
       if(error.code==='23505') return res.status(409).json({message:'名稱或識別資料已存在'});
       if(error.code==='42P01'||error.code==='42703') return res.status(503).json({message:'主檔尚未初始化，請先執行主檔資料庫更新。'});
-      if(error.status) return res.status(error.status).json({message:error.message});
+      if(error.status) return res.status(error.status).json({message:error.message,errors:error.errors});
       next(error);
     }
   };
+  router.get('/forms/template',run(async(_req,res)=>{
+    res.attachment('例行任務表單.xlsx').send(await blankForm());
+  }));
+  router.post('/forms/:action',raw({type:'application/octet-stream',limit:'4mb'}),run(async(req,res)=>{
+    const {action}=req.params;
+    if(!['preview','import'].includes(action))throw problem('無效的匯入操作');
+    const parsed=await parseFile(req.body);
+    const preview=action==='preview';
+    const result=await (preview?read:write)(conn=>importForms(conn,req.query.facility,parsed,listRoutines,preview?undefined:req.query.token||''));
+    res.json(result);
+  }));
   router.get('/routines',run(async(_req,res)=>res.json(await read(listRoutines))));
   router.get('/catalog',run(async(_req,res)=>{
     const catalog={};
