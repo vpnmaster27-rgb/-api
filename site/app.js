@@ -682,10 +682,11 @@
       operations: () => window.Operations.mount($("#main"),API_BASE),
       buildingMaster: () => window.MaintenanceMaster.mount($("#main"), API_BASE, "catalog"),
       routineOverview: () => window.MaintenanceMaster.mount($("#main"), API_BASE, "routines", (facility, forms) => {
-        const byName=new Map(forms.map(({name,version,questions})=>[name,{version,questions}]));
+        const byName=new Map(forms.map(({name,version,questions,removed})=>[name,removed?null:{version,questions}]));
         for(const task of db.workOrders){
           if(task.propertyId!==facility||!byName.has(task.title)||task.status==='done')continue;
-          task.routineForm=byName.get(task.title);
+          if(byName.get(task.title))task.routineForm=byName.get(task.title);
+          else delete task.routineForm;
         }
         remoteTasks.version=undefined;
       }),

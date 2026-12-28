@@ -46,3 +46,7 @@
 .wo-form-preview { margin-top:14px; padding:12px; background:var(--surface-2); border-radius:10px; overflow-wrap:anywhere; }
 .wo-form-preview summary { font-weight:600; cursor:pointer; }
 .wo-form-preview ol { padding-left:22px; }
+.mm-routine-summary { display:grid; grid-template-columns:auto 1fr; gap:10px 18px; margin:0; padding:14px; border-radius:10px; background:var(--surface-2,#f7f8fa); }
+.mm-routine-summary dt { color:var(--text-muted,#526173); }
+.mm-routine-summary dd { margin:0; max-height:16vh; overflow:auto; }
+.mm-routine-actions .btn { white-space:nowrap; }

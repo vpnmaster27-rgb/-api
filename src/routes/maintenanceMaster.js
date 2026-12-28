@@ -143,7 +143,7 @@ export function createMaintenanceRouter(read=withDb, write=withDispatchTransacti
     if(!['日','週','月','季','半年','年'].includes(cycle)||!Number.isSafeInteger(people)||people<1||people>2147483647) throw problem('請確認週期與所需人數');
     if(!Array.isArray(assetIds)||assetIds.some(id=>typeof id!=='string'||!uuid.test(id))||
       new Set(assetIds).size!==assetIds.length||typeof facilityId!=='string') throw problem('請選擇同一棟大樓的設備，每台限選一次');
-    const id=await write(async conn=>{
+    const result=await write(async conn=>{
       const old=editing?(await listRoutines(conn)).find(r=>r.id===req.params.id&&r.facilityId===facilityId):null;
       if(editing&&!old) throw problem('查無此例行任務',404);
       if(editing&&old.revision!==revision) throw problem('任務已被修改，請重新整理後再編輯',409);
@@ -155,6 +155,11 @@ export function createMaintenanceRouter(read=withDb, write=withDispatchTransacti
         if(missing.length) throw problem('請先填寫保養時間或手動設定預估時間：'+missing.map(a=>a.name).join('、'));
       }
       const changedAssets=!old||old.assetIds.length!==assetIds.length||old.assetIds.some(id=>!assetIds.includes(id));
+      const fields={name:name.trim(),cycle,people,dispatchTime,manualMinutes};
+      const changed=Object.keys(fields).filter(k=>!old||old[k]!==fields[k]);
+      if(changedAssets)changed.push('assetIds');
+      if(!changed.length)return {id:old.id,formRemoved:false};
+      if((old?.form?.version??null)!==(req.body.formVersion??null))throw problem('表單已變更，請重新整理後再編輯',409);
       const replaceLinks=changedAssets||old.name!==name.trim();
       const values=[facilityId,name.trim(),cycle,people,dispatchTime,manualMinutes];
       const [template]=editing
@@ -168,13 +173,15 @@ export function createMaintenanceRouter(read=withDb, write=withDispatchTransacti
         if(editing) await conn.query('DELETE FROM public.routine_template_assets WHERE template_id=$1',[template.id]);
         await conn.query('INSERT INTO public.routine_template_assets(template_id,asset_id) SELECT $1, unnest($2::uuid[])',[template.id,assetIds]);
       }
-      const fields={name:name.trim(),cycle,people,dispatchTime,manualMinutes};
-      const changed=Object.keys(fields).filter(k=>!old||old[k]!==fields[k]);
-      if(changedAssets)changed.push('assetIds');
+      if(old?.form){
+        const removed=await conn.query('DELETE FROM public.routine_forms WHERE template_id=$1 AND version=$2 RETURNING template_id',[template.id,old.form.version]);
+        if(!removed.length)throw problem('表單已變更，請重新整理後再編輯',409);
+        changed.push('form');
+      }
       await conn.query("INSERT INTO public.maintenance_master_changes(section,record_id,changed_fields) VALUES('routines',$1,$2::text[])",[template.id,changed]);
-      return template.id;
+      return {id:template.id,formRemoved:Boolean(old?.form)};
     });
-    res.status(editing?200:201).json({id});
+    res.status(editing?200:201).json(result);
   });
   router.post('/routines',saveRoutine);
   router.patch('/routines/:id',saveRoutine);

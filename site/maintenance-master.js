@@ -177,7 +177,7 @@
     }
     function list() {
       const table=el('table',null,'data'), head=table.createTHead().insertRow(), body=table.createTBody();
-      const headers=view==='catalog'?[...columns[section].map(k=>catalog[section].fields[k]),'操作']:['名稱','週期','人數','設備','預估時間','發佈時間','操作'];
+      const headers=view==='catalog'?[...columns[section].map(k=>catalog[section].fields[k]),'操作']:['名稱','週期','人數','操作'];
       headers.forEach((h,i)=>{
         const th=el('th');
         th.scope='col';
@@ -211,9 +211,8 @@
         items.sort((a,b)=>compareValues(valueText(key,a),valueText(key,b),key,direction)
           ||compareValues(valueText(first,a),valueText(first,b),first,1));
       } else {
-        const key=['name','cycle','people','assetIds','minutes','dispatchTime'][sortIndex];
-        const sortValue=row=>key==='assetIds'?equipmentNames(row):row[key];
-        items.sort((a,b)=>compareValues(sortValue(a),sortValue(b),key,direction)
+        const key=['name','cycle','people'][sortIndex];
+        items.sort((a,b)=>compareValues(a[key],b[key],key,direction)
           ||compareValues(a.name,b.name,'name',1));
       }
       let count=0;
@@ -221,24 +220,35 @@
         let cells;
         if(view==='catalog') cells=columns[section].map(k=>valueText(k,row));
         else {
-          cells=[row.name,row.cycle,row.people+' 人',equipmentNames(row)||'尚未對應設備',
-            row.minutes==null?'待補設備工時':row.minutes+' 分鐘',row.dispatchTime??'08:00'];
+          cells=[row.name,row.cycle,row.people+' 人'];
         }
-        if(!cells.join(' ').toLocaleLowerCase().includes(query))continue;
+        const searchValues=view==='catalog'?cells:[...cells,equipmentNames(row),row.minutes,row.dispatchTime];
+        if(!searchValues.join(' ').toLocaleLowerCase().includes(query))continue;
         const tr=body.insertRow(); count++;
         cells.forEach((v,i)=>{
           const td=tr.insertCell();
-          if(view==='routines'&&i===3&&row.assetIds.length>3) {
-            const details=el('details'); details.append(el('summary',row.assetIds.length+' 台設備'),el('p',v));td.append(details);
-          } else td.textContent=v===''?(view==='catalog'&&columns[section][i]==='maintenance_minutes'?'待填':'—'):v;
+          td.textContent=v===''?(view==='catalog'&&columns[section][i]==='maintenance_minutes'?'待填':'—'):v;
         });
         const ops=tr.insertCell();
+        if(view==='routines'){
+          ops.className='mm-routine-actions';
+          ops.append(button('檢視內容',()=>{
+            const {dialog,content,actions}=formDialog(row.name);
+            dialog.setAttribute('aria-label',row.name+' 任務內容');
+            const summary=el('dl',null,'mm-routine-summary');
+            for(const [name,value] of [
+              ['預估時間',row.minutes==null?'待補設備工時':row.minutes+' 分鐘'],
+              ['發佈時間',row.dispatchTime??'08:00'],
+              ['設備',equipmentNames(row)||'尚未對應設備'],
+            ])summary.append(el('dt',name),el('dd',value));
+            content.append(summary);
+            if(row.form?.questions?.length)preview(content,{name:'表單內容',questions:row.form.questions});
+            else content.append(el('h3','表單內容'),el('p','尚未匯入表單。'));
+            const close=button('關閉',()=>dialog.close());
+            actions.append(close);close.focus({preventScroll:true});
+          }));
+        }
         ops.append(button('編輯',()=>view==='catalog'?editRow(row):editRoutine(row)));
-        if(view==='routines'&&row.form)ops.append(button('表單（'+row.form.questions.length+' 題）',()=>{
-          const {dialog,content,actions}=formDialog('表單內容');
-          preview(content,{name:row.name,questions:row.form.questions});
-          actions.append(button('關閉',()=>dialog.close()));
-        }));
       }
       results.replaceChildren(table);
       status.textContent=count?'顯示 '+count+' 筆，共 '+items.length+' 筆。':'沒有符合條件的資料。';
@@ -285,11 +295,12 @@
       const time=el('select'), minutes=el('input');
       const {dialog,body}=editDialog(panel,row?'編輯例行任務':'新增例行任務',async()=>{
         if(routines.some(r=>!r.revision||!r.dispatchTime)) throw new Error('目前 API 尚未支援新版欄位，請重新啟動 API 並重新整理網頁。');
-        await request(base,row?'routines/'+row.id:'routines',{method:row?'PATCH':'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+        const result=await request(base,row?'routines/'+row.id:'routines',{method:row?'PATCH':'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
           name:name.value,cycle:cycle.value,people:Number(people.value),assetIds:[...selected],facilityId:facility,
-          revision:row?.revision,dispatchTime:time.value,manualMinutes:minutes.value===''?null:Number(minutes.value)})});
+          revision:row?.revision,formVersion:row?.form?.version,dispatchTime:time.value,manualMinutes:minutes.value===''?null:Number(minutes.value)})});
         if(!row)search='';
-        await reload(row?'已更新例行任務。':'已新增例行任務。');
+        if(result.formRemoved)onImported?.(facility,[{name:row.name,removed:true}]);
+        await reload(result.formRemoved?'已更新任務並移除原表單，已填答紀錄保留。':row?'已更新例行任務。':'已新增例行任務。');
       });
       name.required=true;name.maxLength=120;cycles.forEach(c=>cycle.add(option(c,c)));people.type='number';people.min='1';people.step='1';people.required=true;
       for(let i=0;i<48;i++) {
@@ -339,6 +350,7 @@
         }
       }
       searchBox.oninput=showAssets;pick.classList.add('mm-wide');estimate.className='mm-wide';
+      if(row?.form)body.append(el('p','儲存任務變更會刪除目前的表單（'+row.form.questions.length+' 題）。已填答紀錄與照片會保留，後續若需填寫請重新匯入表單。','mm-wide mm-error'));
       body.append(field('名稱',name),field('週期',cycle),field('人數',people),field('發佈時間',time),
         el('small','重新排程後生效。08:35 派發 08:35～13:00 前的任務；13:00 派發 13:00～18:00 前的任務；18:00 派發當天 18:00～隔天 08:35 前的任務。','mm-wide'),
         field('預估時間（分鐘）',minutes),field('搜尋設備',searchBox),estimate,pick);
