@@ -1,5 +1,6 @@
 # 依賴
 node_modules/
+site/version.json
 
 # 環境變數（含敏感設定，勿提交）
 .env

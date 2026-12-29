@@ -9,6 +9,9 @@
     "node": ">=20"
   },
   "scripts": {
+    "build": "node scripts/check-release.mjs --build",
+    "site:sync": "node ../tools/publish-static-site.mjs . && node scripts/check-release.mjs",
+    "site:check": "node ../tools/publish-static-site.mjs --check && node scripts/check-release.mjs",
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
     "db:init": "node scripts/init-db.mjs",

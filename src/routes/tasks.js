@@ -1,9 +1,11 @@
+import { checkToday } from '../todayDispatch.js';
 import { createHash } from 'node:crypto';
 import {attachForms,submitForm,readAnswers,requireSubmission} from '../routineForms.js';
 import { Router, json } from 'express';
 import { keepTask } from '../taskRetention.js';
 import { requireSession } from '../authSessions.js';
-import { takeOverWorkOrder } from '../supervisorTakeover.js';
+import { appScope, ownsOrder } from '../appScope.js';
+import { takeOverWorkOrder,closeWorkSegment } from '../supervisorTakeover.js';
 import { withDb, withDispatchTransaction } from '../db.js';
 import { taipeiDateKey, taskStartDateKey, taskDeadlineAt, validDispatchTime, DEFAULT_DISPATCH_TIME } from '../taskDates.js';
 import { rotateScheduledTasks } from '../rotationDispatch.js';
@@ -38,8 +40,9 @@ tasksRouter.post('/tasks/:id/takeover',requireSession,async(req,res,next)=>{
         throw Object.assign(new Error('任務已在您的帳號，請使用原本操作'),{status:409});
       }
       if(req.body?.expectedAssignee!==String(previous.assignedAccount??previous.assignedToId??previous.assignedTo??previous.technicianName??''))throw Object.assign(new Error('任務已轉移，請重新整理後再接手'),{status:409});
-      const modifiedAt=mutationTime(req.body?.clientModifiedAt);
-      assertLatestMutation(previous,modifiedAt);
+      if(!(await appScope(conn,req.authUser)).includes(previous))throw Object.assign(new Error('非派駐大樓工單'),{status:403});
+      const modifiedAt=mutationTime(previous);
+      assertLatestMutation(previous,req.body?.baseVersion);
       const updated=await takeOverWorkOrder(conn,previous,req.authUser,{modifiedAt});
       await conn.query(`INSERT INTO public.task_work_times(id,task_id,task_title,task_kind,account,employee_name,started_at,completed_at,revision,status,paused_ms)
         VALUES($1,$2,$3,$4,$5,$6,$7,NULL,1,'waiting_upload',0)`,
@@ -57,7 +60,7 @@ const validTask = (task) => task && typeof task === 'object' && !Array.isArray(t
 // 表單與答案走獨立端點，不接受工單 payload 回寫。
 function withoutFormData(task) {
   if (!task || typeof task !== 'object' || Array.isArray(task)) return task;
-  const { routineForm: _form, formData: _formData, clientModifiedAt: _time, source: _source, actor: _actor, ...savedTask } = task;
+  const { routineForm: _form, formData: _formData, baseVersion: _base, clientModifiedAt: _time, source: _source, actor: _actor, ...savedTask } = task;
   return { ...savedTask, dispatchTime:savedTask.dispatchTime??DEFAULT_DISPATCH_TIME, dueAt: taskDeadlineAt(savedTask) };
 }
 
@@ -78,9 +81,10 @@ async function readTasks(conn, visible) {
 async function upsertTask(conn, task, catalog, completions, mutation) {
   if(task.dispatchTime!=null&&!validDispatchTime(task.dispatchTime))throw Object.assign(new Error('分派時間必須為 HH:mm，例如 08:00'),{status:400});
   let savedTask = withoutFormData(task);
-  const [existing] = await conn.query('SELECT payload FROM public.work_orders WHERE id=$1', [String(task.id)]);
+  const [existing] = await conn.query('SELECT payload FROM public.work_orders WHERE id=$1 FOR UPDATE', [String(task.id)]);
   const previous = existing ? JSON.parse(existing.payload) : null;
   // Preserve explicit facility identities on updates from older Web clients.
+  if(previous?.routineTemplateId)savedTask.routineTemplateId=previous.routineTemplateId;
   if(previous?.propertyId&&!savedTask.propertyId)savedTask.propertyId=previous.propertyId;
   // Older installed Apps do not send this new setting; preserve the DB value.
   if(task.dispatchTime==null&&previous?.dispatchTime)savedTask.dispatchTime=previous.dispatchTime;
@@ -89,7 +93,11 @@ async function upsertTask(conn, task, catalog, completions, mutation) {
     if (mutation.expectedExisting && !previous) {
       throw Object.assign(new Error('工單已刪除，請重新整理'), { status: 409 });
     }
-    assertLatestMutation(previous, mutation.time);
+    // App status changes travel through work-times/sync. This route only changes companions.
+    if(mutation.user&&previous)savedTask={...previous,companions:savedTask.companions||[]};
+    if(mutation.user && previous && !ownsOrder(previous,mutation.user))throw Object.assign(new Error('工單已轉派'),{status:409});
+    assertLatestMutation(previous,mutation.baseVersion);
+    mutation.time=mutationTime(previous);
     savedTask = stampTask(savedTask, mutation.time, mutation.operator);
   }
   if (previous) {
@@ -114,11 +122,13 @@ async function upsertTask(conn, task, catalog, completions, mutation) {
           if (previous[key] !== undefined) savedTask[key] = previous[key];
         }
       }
+    }
+    {
       const events = [...(previous.timeline || []), ...(savedTask.timeline || [])];
       savedTask.timeline = [...new Map(events.map(event => [`${event.time}:${event.text}`, event])).values()];
     }
   }
-  // Compare device times for normal edits, while assignment fields remain
+  // Assignment fields remain
   // controlled by the transfer and dispatch flows.
   if (previous?.transferredAt && mutation) {
     for (const key of ['technicianId','technicianName','assignedTo','assignedToId','assignedAccount','assignedBy','transferredAt','transferCount','transferredFrom','assignmentSource','assignedSupervisor','unassignedReason']) {
@@ -208,16 +218,20 @@ tasksRouter.get('/tasks', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-tasksRouter.get('/tasks/app', async (req, res, next) => {
+tasksRouter.get('/tasks/app',requireSession, async (req, res, next) => {
   try {
     const today = taipeiDateKey();
     // Keep missed/older unfinished work orders visible as overdue. The daily
     // dispatch marker still controls normal tasks, while supervisors can review
     // every overdue task even if it was created before the daily App dispatch.
-    const appTasks = await withDb(conn => readTasks(conn, task => (
+    const appTasks = await withDb(async conn => {
+      const scope=req.authUser.supervisor && await appScope(conn,req.authUser);
+      return readTasks(conn, task => (ownsOrder(task,req.authUser) || (scope && scope.includes(task) &&
+        (isOverdueForApp(task)||task.mobileStatus==='unassigned'||(!task.technicianId&&task.status==='pending')))) && (
       (task.mobileDispatchDate && task.mobileDispatchDate <= today && isVisibleInApp(task))
       || isOverdueForApp(task)
-    )));
+      ));
+    });
     const response = JSON.stringify({
       tasks: appTasks,
       count: appTasks.length,
@@ -241,7 +255,7 @@ tasksRouter.post('/tasks/initialize', async (req, res, next) => {
     }
     const result = await withDispatchTransaction(async (conn) => {
       const current = await conn.query('SELECT COUNT(*)::int AS task_count FROM public.work_orders');
-      const time = mutationTime(req.body?.clientModifiedAt);
+      const time = mutationTime();
       let imported = 0;
       let catalog;
       for (const originalTask of tasks) {
@@ -268,17 +282,20 @@ tasksRouter.post('/tasks/sync', async (req, res, next) => {
     }
     const completions = [];
     const conflicts = [];
+    const versions=Object.create(null);
     let saved = 0;
     let deleted = 0;
     await withDispatchTransaction(async (conn) => {
       const catalog=tasks.length ? await readAssetCatalog(conn) : undefined;
-      const time = mutationTime(req.body?.clientModifiedAt);
+      const time = mutationTime();
       const expectedExistingIds = new Set(Array.isArray(req.body?.expectedExistingIds) ? req.body.expectedExistingIds : []);
       for (const task of tasks) {
         try {
-          await upsertTask(conn, markForToday(task),catalog,completions,{
+          const stored=await upsertTask(conn, markForToday(task),catalog,completions,{
+            baseVersion:req.body?.baseVersions?.[String(task.id)],
             time,operator:WEB_OPERATOR,expectedExisting:expectedExistingIds.has(String(task.id)),
           });
+          versions[String(task.id)]=stored.lastModifiedAt;
           saved++;
         } catch (error) {
           if (error.status !== 409) throw error;
@@ -288,7 +305,7 @@ tasksRouter.post('/tasks/sync', async (req, res, next) => {
       for (const id of deletedIds) {
         const [row] = await conn.query('SELECT payload FROM public.work_orders WHERE id=$1 FOR UPDATE', [id]);
         if (!row) continue;
-        try { assertLatestMutation(JSON.parse(row.payload),time); }
+        try { assertLatestMutation(JSON.parse(row.payload),req.body?.baseVersions?.[id]); }
         catch (error) {
           if (error.status !== 409) throw error;
           conflicts.push({ id, message: error.message });
@@ -301,11 +318,13 @@ tasksRouter.post('/tasks/sync', async (req, res, next) => {
     });
     // 交易成功後才寫檔
     if (completions.length) await syncCompletedTaskLogs();
-    res.json({ saved, deleted, conflicts });
+    res.json({ saved, deleted, conflicts, versions });
   } catch (err) { next(err); }
 });
 
-tasksRouter.post('/tasks/:id/transfer', async (req, res, next) => {
+tasksRouter.post('/tasks/:id/transfer',requireSession,transferOrder);
+tasksRouter.post('/web/tasks/:id/transfer',transferOrder);
+async function transferOrder(req,res,next) {
   try {
     if (!validId(req.params.id) || !Number.isInteger(Number(req.body?.account))) {
       return res.status(400).json({ message: '請選擇有效的處理人' });
@@ -313,20 +332,32 @@ tasksRouter.post('/tasks/:id/transfer', async (req, res, next) => {
     const result = await withDispatchTransaction(async (conn) => {
       const [person] = await conn.query('SELECT id, account, username, supervisor FROM public.users WHERE account = $1', [Number(req.body.account)]);
       if (!person) return { status: 400, message: '找不到指定處理人' };
-      const [row] = await conn.query('SELECT payload FROM public.work_orders WHERE id = $1', [req.params.id]);
+      const [row] = await conn.query('SELECT payload FROM public.work_orders WHERE id = $1 FOR UPDATE', [req.params.id]);
       if (!row) return { status: 404, message: '找不到此工單' };
       const previous = JSON.parse(row.payload);
-      const time = mutationTime(req.body?.clientModifiedAt);
-      assertLatestMutation(previous,time);
+      const time = mutationTime(previous);
+      assertLatestMutation(previous,req.body?.baseVersion);
+      if(previous.status==='done'||previous.mobileStatus==='done')return {status:409,message:'已完成工單不可轉派'};
+      if(req.authUser){
+        const scope=await appScope(conn,req.authUser);
+        const manageable=req.body.todayDispatch===true
+          ? await checkToday(conn,'maintenance',previous,req.authUser,req.body)
+          : req.authUser.supervisor&&scope.includes(previous)&&(isOverdueForApp(previous)||previous.mobileStatus==='unassigned'||(!previous.technicianId&&previous.status==='pending'));
+        if(!ownsOrder(previous,req.authUser)&&!manageable)return {status:403,message:'沒有轉派此工單的權限'};
+        if(ownsOrder(previous,req.authUser)&&String(req.authUser.account)===String(person.account))return {status:400,message:'請選擇其他處理人'};
+        if(!scope.includes(previous)||!scope.member(person.account))return {status:403,message:'請選擇同棟人員'};
+      }
       const from = previous.assignedTo || previous.technicianName || '未分派';
-      const actor = req.body?.source === 'app' ? String(req.body.actor || 'App 使用者').slice(0,100) : WEB_OPERATOR;
+      const actor = req.authUser?.username||WEB_OPERATOR;
+      if(previous.acceptedAt)await closeWorkSegment(conn,previous,time,from);
       const task = stampTask(withoutFormData({ ...previous,
         technicianId: Number(person.id), technicianName: person.username,
         assignedTo: person.username, assignedToId: Number(person.account), assignedAccount: Number(person.account),
         assignedBy: actor, transferredAt: time, transferredFrom: from,transferCount:(previous.transferCount||0)+1,
         assignmentSource: 'manual', assignedSupervisor: person.supervisor === true, unassignedReason: null,
-        status: 'progress', mobileStatus: 'todo', acceptedAt: null, completedAt: null, companions: [],
+        status: 'progress', mobileStatus: 'todo', acceptedAt: null, completedAt: null, timingId:null,timingRevision:0,pausedMs:0,pausedAt:null, companions: [],
         mobileDispatchDate: previous.mobileDispatchDate || taipeiDateKey(),
+        mobileDispatchedAt: previous.mobileDispatchDate ? previous.mobileDispatchedAt : time,
         timeline: [...(previous.timeline || []), { time, text: `任務轉移：${from} → ${person.username}（操作人：${actor}）` }],
       }), time, actor);
       const updated = await conn.query('UPDATE public.work_orders SET payload = $1, updated_at = $2 WHERE id = $3 AND payload = $4 RETURNING id', [JSON.stringify(task), time, req.params.id, row.payload]);
@@ -334,11 +365,13 @@ tasksRouter.post('/tasks/:id/transfer', async (req, res, next) => {
     });
     if (result.status) return res.status(result.status).json({ message: result.message });
     res.set('Cache-Control', 'no-store');
-    res.json(result);
+    res.json(req.body.todayDispatch===true?{ok:true}:result);
   } catch (err) { next(err); }
-});
+}
 
-tasksRouter.put('/tasks/:id', async (req, res, next) => {
+tasksRouter.put('/tasks/:id',requireSession,updateOrder);
+tasksRouter.put('/web/tasks/:id',updateOrder);
+async function updateOrder(req,res,next) {
   try {
     const task = req.body && {
       ...req.body,
@@ -350,14 +383,14 @@ tasksRouter.put('/tasks/:id', async (req, res, next) => {
     }
     const dispatchedTask = withoutFormData(markForToday(task));
     const completions = [];
-    const time = mutationTime(req.body?.clientModifiedAt);
-    const operator = req.body?.source === 'app' ? String(req.body.actor || 'App 使用者').slice(0,100) : WEB_OPERATOR;
+    const time = mutationTime();
+    const operator=req.authUser?.username||WEB_OPERATOR;
     const savedTask=await withDispatchTransaction((conn) => upsertTask(conn, dispatchedTask, undefined, completions,{
-      time,operator,expectedExisting:true,fromApp:req.body.source==='app',
+      time,operator,expectedExisting:true,fromApp:!!req.authUser,user:req.authUser,baseVersion:req.body.baseVersion,
     }));
     if (completions.length) await syncCompletedTaskLogs();
     res.set('Cache-Control', 'no-store');
     const [updated]=await withDb(conn=>attachForms(conn,[savedTask]));
     res.json({ task: updated });
   } catch (err) { next(err); }
-});
+}

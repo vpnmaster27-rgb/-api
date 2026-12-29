@@ -106,7 +106,7 @@ export function planForms(parsed,templates,assets,spaces){
 }
 
 export async function ready(conn){
-  const [row]=await conn.query("SELECT to_regclass('public.routine_forms') IS NOT NULL AS ready");
+  const [row]=await conn.query("SELECT to_regclass('public.routine_forms') IS NOT NULL AND to_regclass('public.routine_form_submissions') IS NOT NULL AS ready");
   return row.ready;
 }
 export async function loadForms(conn,items){
@@ -119,20 +119,13 @@ export async function loadForms(conn,items){
 export async function importForms(conn,facility,parsed,list,token){
   if(!facility)throw fail('請選擇大樓');
   const tasks=(await list(conn)).filter(t=>t.facilityId===facility);
+  if(!tasks.length)throw fail('請先在本棟建立例行任務，再匯入表單');
   const assets=await conn.query('SELECT id,name FROM public.assets WHERE facility_id=$1 AND active',[facility]);
   const spaces=await conn.query('SELECT id,source_name,display_name FROM public.asset_spaces WHERE facility_id=$1',[facility]);
   const plan=planForms(parsed,tasks,assets,spaces);
   if(token===undefined)return plan;
   if(!token||token!==plan.token)throw fail('主檔或表單已變更，請重新預覽。',409);
-  // Only initialize on a validated import, within the same dispatch transaction.
-  if(!await ready(conn)){
-    await conn.query('CREATE TABLE public.routine_forms(template_id uuid PRIMARY KEY REFERENCES public.routine_templates(id),version text NOT NULL,questions jsonb NOT NULL)');
-    await conn.query('CREATE TABLE public.routine_form_submissions(task_id text PRIMARY KEY,template_id uuid NOT NULL,version text NOT NULL,questions jsonb NOT NULL,answers jsonb NOT NULL,account text NOT NULL,submitted_at timestamptz NOT NULL DEFAULT now())');
-    for(const table of ['routine_forms','routine_form_submissions']){
-      await conn.query('ALTER TABLE public.'+table+' ENABLE ROW LEVEL SECURITY');
-      await conn.query('REVOKE ALL ON public.'+table+' FROM PUBLIC,anon,authenticated,service_role');
-    }
-  }
+  if(!await ready(conn))throw fail('表單資料表尚未初始化，請聯絡管理員執行主檔更新',503);
   for(const {id,questions,previous,version} of plan.forms){
     if(previous===version)continue;
     await conn.query('INSERT INTO public.routine_forms VALUES($1,$2,$3) ON CONFLICT(template_id) DO UPDATE SET version=$2,questions=$3',[id,version,JSON.stringify(questions)]);
@@ -143,7 +136,7 @@ export async function importForms(conn,facility,parsed,list,token){
 
 async function currentForm(conn,task){
   if(!taskFacility(task)||!await ready(conn))return;
-  const [form]=await conn.query('SELECT f.* FROM public.routine_forms f JOIN public.routine_templates t ON t.id=f.template_id WHERE t.facility_id=$1 AND t.name=$2',[taskFacility(task),key(task.title)]);
+  const [form]=await conn.query('SELECT f.* FROM public.routine_forms f JOIN public.routine_templates t ON t.id=f.template_id WHERE t.facility_id=$1 AND (($3::text IS NULL AND t.name=$2) OR t.id::text=$3)',[taskFacility(task),key(task.title),task.routineTemplateId||null]);
   return form;
 }
 
@@ -174,6 +167,13 @@ export async function submitForm(read,write,id,user,body){
     const latest=await currentForm(conn,task);
     if(task.status==='done'||task.mobileStatus==='done')throw fail('工單已完成',409);
     if(latest?.version!==form.version||latest.template_id!==form.template_id)throw fail('表單已變動，請重新整理',409);
+    const [previous]=await conn.query('SELECT version,account,answers=$2::jsonb AS identical FROM public.routine_form_submissions WHERE task_id=$1',[id,JSON.stringify(answers)]);
+    const same=previous?.version===form.version && previous.account===String(user.account);
+    if(same && previous.identical)return;
+    const action=!previous?'首次填答':same?'重新填答':'補作答';
+    const time=Date.now();
+    task.timeline=[...(task.timeline||[]),{time,text:user.username+'：'+action,account:String(user.account),formVersion:form.version}];
+    await conn.query('UPDATE public.work_orders SET payload=$1,updated_at=$2 WHERE id=$3',[JSON.stringify(task),time,id]);
     await conn.query(`INSERT INTO public.routine_form_submissions(task_id,template_id,version,questions,answers,account)
       VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(task_id) DO UPDATE SET template_id=$2,version=$3,questions=$4,answers=$5,account=$6,submitted_at=now()`,
       [id,form.template_id,form.version,JSON.stringify(form.questions),JSON.stringify(answers),String(user.account)]);
@@ -195,14 +195,15 @@ function routineKey(t){
 }
 export async function attachForms(conn,tasks){
   if(!tasks.length||!await ready(conn))return tasks;
-  const rows=await conn.query('SELECT t.name,t.facility_id,f.version,f.questions FROM public.routine_forms f JOIN public.routine_templates t ON f.template_id=t.id');
+  const rows=await conn.query('SELECT t.id AS template_id,t.name,t.facility_id,f.version,f.questions FROM public.routine_forms f JOIN public.routine_templates t ON f.template_id=t.id');
+  const byId=new Map(rows.map(({template_id,name,facility_id,...form})=>[facility_id+':'+template_id,form]));
   const byName=new Map(rows.map(({name,facility_id,...form})=>[JSON.stringify([facility_id,key(name)]),form]));
   const done=tasks.filter(t=>t.status==='done'||t.mobileStatus==='done').map(t=>String(t.id));
   const history=done.length?await conn.query('SELECT task_id,version,questions FROM public.routine_form_submissions WHERE task_id=ANY($1::text[])',[done]):[];
   const snapshots=new Map(history.map(({task_id,...form})=>[task_id,form]));
   return tasks.map(t=>{
     const old=snapshots.get(String(t.id));
-    const current=byName.get(routineKey(t));
+    const current=t.routineTemplateId?byId.get(taskFacility(t)+':'+t.routineTemplateId):byName.get(routineKey(t));
     const routineForm=(t.status==='done'||t.mobileStatus==='done')&&old?old:current;
     return routineForm?{...t,routineForm}:t;
   });

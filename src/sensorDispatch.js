@@ -257,7 +257,7 @@ export async function approveStation(transaction, sensor, body, operator, clear 
   }
 }
 
-export async function sensorAction(conn, sensor, action, body, operator, presentedOrder = null) {
+export async function sensorAction(conn, sensor, action, body, operator, presentedOrder = null, allowReassignment = false) {
   const reviewing = action === 'approve' || action === 'reject';
   const appCommand = (presentedOrder != null && ['claim','assign'].includes(action)) || action === 'submit' || reviewing;
   check(appCommand ? canHandleSensor(operator) : isTestOperator(operator), '沒有此操作權限。', 403);
@@ -281,7 +281,8 @@ export async function sensorAction(conn, sensor, action, body, operator, present
     if (presentedOrder) check(orders.some(order => order.id === presentedOrder && order.visible), '這張工單已隱藏，請重新整理。');
     const selfStart = presentedOrder != null && action === 'claim' && state.phase === 'awaiting_assignment';
     if (action === 'assign' || selfStart) {
-      check(state.phase === 'awaiting_assignment', '任務已被接取或指定處理人。');
+      const reassign = allowReassignment && presentedOrder && action==='assign' && ['assigned','in_progress'].includes(state.phase);
+      check(state.phase === 'awaiting_assignment' || reassign, '任務已被接取或指定處理人。');
       let person = operator;
       if (action === 'assign' && presentedOrder != null) {
         const account = Number(body.account);
@@ -293,6 +294,10 @@ export async function sensorAction(conn, sensor, action, body, operator, present
         check(Number(body.account) === testAccount, '此測試僅能分派給 115070。', 400);
       }
       check(person.is_present === true, '處理人目前未出勤。');
+      if (reassign) {
+        record('transfer', {from:state.worker?.account,account:Number(person.account),by:operator.username,acceptedAt:state.acceptedAt});
+        state.acceptedAt=null;
+      }
       state.worker = { account: Number(person.account), username: person.username };
       state.assignedBy = operator.username;
       state.phase = 'assigned';

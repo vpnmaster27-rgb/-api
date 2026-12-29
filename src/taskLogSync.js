@@ -5,12 +5,15 @@ import {appendTaskLog,logRoot} from './taskLog.js';
 import {readChanges} from './readCache.js';
 const sources=['work_orders','repair_tasks','emergency_tasks','task_work_times'];
 const parse=value=>typeof value==='string'?JSON.parse(value):value;
+const stamp=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Taipei',dateStyle:'short',timeStyle:'medium'});
+const transient=error=>/^(08[A-Z0-9]{3}|57P0[123]|53300|ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|ENETUNREACH|EHOSTUNREACH|EPIPE)$/.test(error?.code)
+  || /terminating connection due to administrator command|connection terminated|connection timeout|timeout exceeded when trying to connect|server closed the connection|connection ended unexpectedly/i.test(error?.message);
 
-export function createIncrementalLogSync({database=withDb,append=appendTaskLog,root=logRoot}={}){
-  let running,checkpoint,loadedRoot;
-  return function sync(){
-    if(running)return running;
-    running=(async()=>{
+export function createIncrementalLogSync({database=withDb,append=appendTaskLog,root=logRoot,
+  schedule=setTimeout,report=(msg,bad)=>bad?console.error(msg):console.log(msg)}={}){
+  let running,checkpoint,loadedRoot,retryTimer,stopped=false;
+  let status={state:'starting',attempt:0,at:0,alertAt:0};
+  async function once(){
       const directory=root(),file=path.join(directory,'.sync-cursor.json');
       if(loadedRoot!==directory){
         try{checkpoint=JSON.parse(await readFile(file,'utf8'));if(!checkpoint||typeof checkpoint!=='object')checkpoint={};}catch{checkpoint={};}
@@ -66,14 +69,40 @@ export function createIncrementalLogSync({database=withDb,append=appendTaskLog,r
         checkpoint=result.next;
       }
       return {completedRecords:result.records.length,directory};
-    })().catch(error=>{console.error('[task-log-sync] 同步失敗，下次自動重試',error.message);return null;}).finally(()=>{running=null;});
+  }
+  function run(attempt){
+    if(running)return running;
+    // A request completing a task must not wait for the retry delays.
+    if(stopped||retryTimer)return Promise.resolve(null);
+    running=once().then(result=>{
+      const at=Date.now();
+      if(status.state!=='starting'&&status.state!=='ok')
+        report(`[${stamp.format(at)}] [task-log-sync] 同步已恢復，已更新至最新進度`,false);
+      status={state:'ok',attempt:0,at,alertAt:0};
+      return result;
+    }).catch(error=>{
+      const at=Date.now(),retryable=transient(error);
+      const again=retryable&&attempt<3&&!stopped;
+      const exhausted=retryable&&attempt===3;
+      const alertAt=status.alertAt||(exhausted?at:0);
+      status={state:again?'retrying':exhausted?'failed':'error',attempt,at,alertAt};
+      const phase=attempt?`重試 ${attempt}/3`:'首次同步';
+      const msg=String(error?.message||'未知錯誤').replace(/[\r\n]+/g,' ').replace(/postgres(?:ql)?:\/\/\S+/gi,'[連線資訊]').slice(0,220);
+      report(`[${stamp.format(at)}] [task-log-sync] ${phase}失敗，${again?'3 秒後重試':'保留進度，等待下一輪'}：${msg}`,true);
+      if(again)retryTimer=schedule(()=>{retryTimer=null;return run(attempt+1);},3000);
+      return null;
+    }).finally(()=>{running=null;});
     return running;
-  };
+  }
+  const sync=()=>run(0);
+  sync.status=()=>({...status});
+  sync.stop=()=>{stopped=true;clearTimeout(retryTimer);retryTimer=null;};
+  return sync;
 }
 export const syncCompletedTaskLogs=createIncrementalLogSync();
 export function startTaskLogSync(){
   console.log(`[task-log-sync] 每60秒增量同步至 ${logRoot()}`);
   void syncCompletedTaskLogs();
   const timer=setInterval(()=>void syncCompletedTaskLogs(),60000);timer.unref();
-  return ()=>clearInterval(timer);
+  return ()=>{clearInterval(timer);syncCompletedTaskLogs.stop();};
 }

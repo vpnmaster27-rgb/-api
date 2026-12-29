@@ -153,7 +153,7 @@
     hasCatalogChanges=rows.some(row=>row.edited||row.legacyMinutes!==row.minutes);
     tasks.splice(0,tasks.length,...rows.map(row=>({
       name:row.name,cycle:row.cycle,people:row.people,hours:row.minutes/60,source:row.source,
-      facilityId:row.facilityId,facilityName:row.facilityName,
+      routineTemplateId:row.id,facilityId:row.facilityId,facilityName:row.facilityName,
       dispatchTime:row.dispatchTime??'08:00',
       routineAssetIds:row.explicitAssets||row.legacyMinutes==null?row.assetIds:undefined,
     })));

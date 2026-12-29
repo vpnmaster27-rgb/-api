@@ -42,6 +42,26 @@ test('supervisor takeover uses the server segment after an older rejected attemp
   assert.equal(posted[0].revision,2);
   assert.equal(JSON.parse([...store.values()][0]).records.length,2);
 });
+test('failed disk writes do not commit changed records or pending flags in memory',async()=>{
+  const store=new Map();
+  const api=mobile(store,async(_url,options)=>({ok:true,status:200,json:async()=>({
+    acknowledgements:JSON.parse(options.body).records.map(({id,revision})=>({id,revision}))
+  })}));
+  const task={id:'a',title:'pump',status:'pending'};
+  await api.cacheTimingTasks([task],1);
+  await api.cacheTimingTasks([task],2);
+  await api.recordTaskTransition(task,1,'worker','waiting_upload');
+  store.set=()=>{throw Error('disk full');};
+  await assert.rejects(api.recordTaskTransition(task,1,'worker','done'),/disk full/);
+  await api.flushWorkTimes({account:1,token:'test'});
+  const [pending]=await api.cachedTimingTasks(1);
+  assert.equal(pending.mobileStatus,'waiting_upload');
+  assert.equal(pending.timingPending,true);
+  assert.equal((await api.cachedTimingTasks(2))[0].status,'pending');
+  delete store.set;
+  await api.flushWorkTimes({account:1,token:'test'});
+  assert.equal((await api.cachedTimingTasks(1))[0].timingPending,false);
+});
 test('offline timing survives process restart and caches task statuses',async()=>{
   const store=new Map(),posted=[];
   const offline=mobile(store,async()=>{throw Error('offline');});

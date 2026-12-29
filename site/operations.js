@@ -69,6 +69,7 @@
         ? '本機 API 尚未提供營運管理。請先初始化營運資料表，再重新啟動新版本機 API。'
         : '線上 API 尚未提供營運管理。請先初始化營運資料表，再部署新版 API。');
     }
+    if(res.status===429)throw Error('請求過於頻繁，請稍後再試。');
     const value = await res.json();
     if (!res.ok) {
       if (res.status === 401) {
@@ -324,7 +325,7 @@
         Object.entries(kinds)
           .map((x) => option(...x))
           .join('')
-      }</select></label><label>從<input type="date" name="from"></label><label>至<input type="date" name="to"></label><button>查詢</button></form><div id="ops-result"></div>`;
+      }</select></label><label>月份<input type="month" name="month" aria-label="統計月份"></label><button>查詢</button></form><div id="ops-result"></div>`;
     const form = el('form');
     dependent(form, 'asset', data.assets, '全部設備');
     form.onsubmit = async (e) => {
@@ -335,10 +336,9 @@
       el('#ops-result').textContent = '整理案件中…';
       el('[role=alert]').textContent = '';
       try {
-        if (params.get('from') && params.get('to') && params.get('from') > params.get('to'))
-          throw Error('結束日不可早於開始日');
         const result = await ops('report?' + params);
         if (gen !== generation) return;
+        form.elements.month.value=result.month;
         report = result;
         draw();
       } catch (e) {
@@ -348,6 +348,7 @@
         }
       }
     };
+    form.elements.month.onchange=()=>form.requestSubmit();
     form.requestSubmit();
   }
   function draw() {
@@ -411,7 +412,7 @@
     ]);
     el('#ops-result').innerHTML =
       `<div class="ops-metrics">${metrics.map(([k, v]) => `<div>${k}<strong>${v}</strong></div>`).join('')}</div>
-    <p>以台灣日期篩選。無排程或建單日期 ${report.undated} 筆僅列入不限期間。無期限 ${s.missingDue} 筆不計準時率。工時自接單起算，扣除暫停，轉派只計最後一段。</p>
+    <p>以台灣日期篩選當月案件，未填排程與建單日期者不列入。無期限 ${s.missingDue} 筆不計準時率。工時自接單起算，扣除暫停，轉派只計最後一段。</p>
     <div class="ops-box">${breakdown('各案場', (r) => (r.site ? lookup(data.facilities, r.site) : r.building))}${breakdown('處理人', (r) => r.person)}${breakdown('工作類別', (r) => r.category)}${breakdown('關聯設備', (r) => r.assets.map((id) => lookup(data.assets, id) + ' · ' + id))}</div>
     <button id="ops-csv">匯出 CSV</button><div id="ops-detail"></div>${table(
       [...head, ''],

@@ -283,7 +283,7 @@
           method: "POST",
           headers: { "Content-Type": "application/json" },
           signal: AbortSignal.timeout(20000),
-          body: JSON.stringify({ tasks: db.workOrders.map(sharedTask), clientModifiedAt: Date.now() }),
+          body: JSON.stringify({ tasks: db.workOrders.map(sharedTask) }),
         });
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         try { localStorage.setItem(TASK_MIGRATION_KEY, "1"); } catch { /* 無 localStorage 時仍可讀取工單 */ }
@@ -349,8 +349,14 @@
     } finally { backgroundTaskRefresh = false; }
   }
 
+  function taskBases(tasks,deletedIds) {
+    const bases=Object.create(null);
+    for(const t of tasks)if(remoteTasks.has(String(t.id)))bases[t.id]=Number(t.lastModifiedAt||0);
+    for(const id of deletedIds)if(remoteTasks.has(id))bases[id]=Number(JSON.parse(remoteTasks.get(id)).lastModifiedAt||0);
+    return bases;
+  }
+
   function queueTaskSync() {
-    const clientModifiedAt = Date.now();
     const expectedExistingIds = [...remoteTasks.keys()];
     const snapshot = db.workOrders.map(sharedTask);
     taskSyncQueue = taskSyncQueue.then(async () => {
@@ -365,16 +371,22 @@
       const response = await fetch(`${TASK_API}/sync`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ tasks: changed, deletedIds, expectedExistingIds, clientModifiedAt }),
+        body: JSON.stringify({ tasks: changed, deletedIds, expectedExistingIds, baseVersions:taskBases(changed,deletedIds) }),
       });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const result = await response.json();
       if (result.conflicts?.length) {
-        toast(`${result.conflicts.length} 筆工單保留時間較晚的修改`);
+        toast(`${result.conflicts.length} 筆工單保留先送達後台的修改`);
         // Read canonical state after pending writes finish.
         setTimeout(() => void refreshSharedTasksInBackground(), 0);
       } else {
+        for(const [id,version] of Object.entries(result.versions||{})) {
+          const task=getWO(id);
+          if(task)task.lastModifiedAt=version;
+          next.set(id,JSON.stringify({...JSON.parse(next.get(id)),lastModifiedAt:version}));
+        }
         remoteTasks = next;
+        persistLocal();
       }
     }).catch((error) => console.warn("[tasks] 工單同步失敗，下次操作時會重試", error?.message));
   }
@@ -535,8 +547,8 @@
         completedAt: newStatus === "done" ? time : null,
         timeline: [...(wo.timeline || []), { time, text: `系統管理員：狀態更新為「${STATUS[newStatus].label}」` }],
       };
-      const response = await fetch(`${TASK_API}/${encodeURIComponent(woId)}`, {
-        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...sharedTask(payload), clientModifiedAt: time }),
+      const response = await fetch(`${API_BASE}/api/web/tasks/${encodeURIComponent(woId)}`, {
+        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...sharedTask(payload), baseVersion:wo.lastModifiedAt||0 }),
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.message || "工單狀態同步失敗，請稍後重試");
@@ -553,13 +565,13 @@
   }
 
   async function assignTech(woId, techId) {
-    const clientModifiedAt = Date.now();
+    const baseVersion = getWO(woId)?.lastModifiedAt||0;
     const person = rosterUser(techId);
     if (!person) throw new Error('找不到指定處理人，請重新整理名冊');
     await taskSyncQueue;
-    const response = await fetch(`${TASK_API}/${encodeURIComponent(woId)}/transfer`, {
+    const response = await fetch(`${API_BASE}/api/web/tasks/${encodeURIComponent(woId)}/transfer`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ account: person.account, clientModifiedAt }),
+      body: JSON.stringify({ account: person.account, baseVersion }),
     });
     const result = await response.json();
     if (!response.ok) throw new Error(result.message || '任務轉移失敗');
@@ -682,11 +694,12 @@
       operations: () => window.Operations.mount($("#main"),API_BASE),
       buildingMaster: () => window.MaintenanceMaster.mount($("#main"), API_BASE, "catalog"),
       routineOverview: () => window.MaintenanceMaster.mount($("#main"), API_BASE, "routines", (facility, forms) => {
-        const byName=new Map(forms.map(({name,version,questions,removed})=>[name,removed?null:{version,questions}]));
+        const byName=new Map(forms.map(({name,version,questions})=>[name,{version,questions}]));
+        const byId=new Map(forms.map(({id,version,questions})=>[id,{version,questions}]));
         for(const task of db.workOrders){
-          if(task.propertyId!==facility||!byName.has(task.title)||task.status==='done')continue;
-          if(byName.get(task.title))task.routineForm=byName.get(task.title);
-          else delete task.routineForm;
+          if(task.propertyId!==facility||task.status==='done')continue;
+          const form=task.routineTemplateId?byId.get(task.routineTemplateId):byName.get(task.title);
+          if(form)task.routineForm=form;
         }
         remoteTasks.version=undefined;
       }),
@@ -976,6 +989,36 @@
     return list;
   }
 
+
+  function showWebRepairs(main){
+    const panel=document.createElement('section');
+    panel.className='panel';
+    panel.innerHTML='<div class="panel-head"><h3>Web 叫修進度</h3><button type="button" class="btn">更新進度</button></div><div class="panel-body"></div>';
+    const rows=panel.lastElementChild,refresh=panel.querySelector('button');
+    const head=main.querySelector('.view-head');
+    if(head)head.after(panel);else main.append(panel);
+    refresh.onclick=async()=>{
+      refresh.disabled=true;
+      try{
+        const response=await fetch(API_BASE+'/api/web/repairs',{cache:'no-store'});
+        if(!response.ok)throw Error();
+        const {tasks}=await response.json();
+        const labels={todo:'待接取',waiting_upload:'處理中',parts:'待料',done:'已完成',uploaded:'已上傳'};
+        const list=tasks.filter(t=>(!state.selectedPropertyId||state.selectedPropertyId==='all'||t.facilityId===state.selectedPropertyId)
+          &&(state.filter.month==='all'||t.date.replaceAll('/','-').startsWith(state.filter.month)));
+        rows.replaceChildren();
+        for(const t of list){
+          const line=document.createElement('p');
+          line.textContent=[t.date,t.building,t.title,t.assignedTo,labels[t.status]||t.status].join(' · ');
+          line.title=t.id;
+          rows.append(line);
+        }
+        if(!list.length)rows.textContent='所選月份與建物沒有 Web 叫修案件。';
+      }catch{rows.textContent='無法讀取叫修進度，請稍後再試。';}
+      finally{refresh.disabled=false;}
+    };
+    void refresh.onclick();
+  }
   function renderWorkOrders() {
     if (isMobile()) return renderWorkOrdersMobile();
     const main = $("#main");
@@ -1043,6 +1086,7 @@
       </div>
     `;
 
+    showWebRepairs(main);
     $("#wo-new", main).addEventListener("click", () => openNewWorkOrderModal());
     const q = $("#wo-q", main);
     q.addEventListener("keydown", (event) => {
@@ -1168,8 +1212,8 @@
       dispatchButton.disabled=true;
       try{
         await taskSyncQueue;
-        const response=await fetch(`${TASK_API}/${encodeURIComponent(wo.id)}`,{method:'PUT',headers:{'Content-Type':'application/json'},
-          body:JSON.stringify({...sharedTask(wo),dispatchTime:time,clientModifiedAt:Date.now()})});
+        const response=await fetch(`${API_BASE}/api/web/tasks/${encodeURIComponent(wo.id)}`,{method:'PUT',headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({...sharedTask(wo),dispatchTime:time,baseVersion:wo.lastModifiedAt||0})});
         const result=await response.json();
         if(!response.ok)throw Error(result.message||'儲存失敗，請重新整理後再試');
         remoteTasks.version = undefined;
@@ -1262,6 +1306,7 @@
       </div>
     `;
 
+    showWebRepairs(main);
     $("#wo-new", main).addEventListener("click", () => openNewWorkOrderModal());
     const q = $("#wo-q", main);
     q.addEventListener("keydown", (event) => {
@@ -2481,6 +2526,7 @@
             status: prev?.status || "pending",
             propertyId: task.facilityId || "p7",
             routineFacilityId: task.facilityId,
+            routineTemplateId:task.routineTemplateId||prev?.routineTemplateId,
             routineFacilityName: task.facilityName,
             propertyName: task.facilityName || "摩天大樓",
             routineAssetIds: task.routineAssetIds,
@@ -2533,7 +2579,7 @@
       const response = await fetch(TASK_API + '/sync', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          clientModifiedAt: Date.now(),
+          baseVersions:taskBases(snapshot,[...remoteTasks.keys()].filter(id=>!nextMap.has(id))),
           expectedExistingIds: [...remoteTasks.keys()],
           tasks: snapshot.filter((order) => remoteTasks.get(String(order.id)) !== JSON.stringify(order)),
           deletedIds: Array.from(remoteTasks.keys()).filter((id) => !nextMap.has(id)),
@@ -2549,7 +2595,7 @@
       if (!result.conflicts?.length) db.automationPlanSignatures = { ...db.automationPlanSignatures, [planYear]: signature };
       persistLocal();
       reportResult(true, result.conflicts?.length
-        ? `已同步 ${result.saved} 筆，${result.conflicts.length} 筆保留時間較晚的修改。`
+        ? `已同步 ${result.saved} 筆，${result.conflicts.length} 筆保留先送達後台的修改。`
         : '已同步 ' + entries.length + ' 筆安排（' + fromDate + ' 至 ' + toDate + '）；同一任務輪完本輪非主管名單後才進入下一輪，新人自下一輪加入；期限為 D+7 當天結束。過去、已完成與手動叫修案件保留。');
     } catch (error) {
       reportResult(false, error.message || "同步工單失敗。");
@@ -2641,6 +2687,9 @@
   function openNewWorkOrderModal({ caseType = "repair" } = {}) {
     if (initialTasksLoading) return toast("工單正在同步，請稍後再新增", "warn");
     const isEmergency = caseType === "emergency";
+    const repairId='repair-web-'+(crypto.randomUUID?.()||'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g,c=>{
+      const n=crypto.getRandomValues(new Uint8Array(1))[0]&15;return (c==='x'?n:(n&3)|8).toString(16);
+    }));
     const caseLabel = isEmergency ? "緊急通報案件" : "叫修案件";
     const overlay = document.createElement("div");
     overlay.className = "modal-backdrop";
@@ -2738,7 +2787,7 @@
       itemSelect.disabled = !items.length;
     });
 
-    $("#m-submit", overlay).addEventListener("click", () => {
+    $("#m-submit", overlay).addEventListener("click", async event => {
       if (photoLoading) { toast("照片載入中，請稍候", "warn"); return; }
       const title = $("#m-title", overlay).value.trim();
       const dateValue = $("#m-date", overlay).value;
@@ -2771,6 +2820,26 @@
         autoDispatch: false,
         assignTechId: assigneeId,
       };
+
+      if(!isEmergency){
+        const send=event.currentTarget;
+        send.disabled=true;
+        try{
+          const response=await fetch(API_BASE+'/api/web/repairs',{
+            method:'POST',headers:{'Content-Type':'application/json'},
+            body:JSON.stringify({...data,id:repairId,facilityId:facility,assignedToId:rosterUser(assigneeId).account}),
+          });
+          const result=await response.json();
+          if(!response.ok||!result.task)throw Error(result.message||'叫修建立失敗');
+          toast('已建立叫修，處理人：'+result.task.assignedTo,'success');
+          draftGuard.finish();
+          state.filter.month=dateValue.slice(0,7);
+          state.selectedPropertyId=facility;
+          navigate('workorders');
+        }catch(error){toast(error.message||'未確認送出結果，請在此視窗重試','error');}
+        finally{send.disabled=false;}
+        return;
+      }
       const wo = createWorkOrder(data);
       toast(`${caseLabel} ${wo.no} 已建立，處理人：${wo.technicianName}`, "success");
       draftGuard.finish();

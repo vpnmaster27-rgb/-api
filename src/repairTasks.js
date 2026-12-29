@@ -21,7 +21,7 @@ export function changeRepairStatus(task, status, now = Date.now()) {
   return { ...next, status, mobileStatus: status, completedAt: status === 'done' ? now : null };
 }
 export function transferRepair(task, person, actor, now = Date.now()) {
-  if (String(person.account) === String(actor.account)) repairError(400, '不能將任務轉移給自己');
+  if (String(person.account) === String(task.assignedToId)) repairError(400, '請選擇其他處理人');
   const stopped = pauseRepairClock(task, now);
   const segment = task.acceptedAt ? { account: task.assignedToId, name: task.assignedTo, startedAt: task.acceptedAt, endedAt: now, pausedMs: stopped.pausedMs } : null;
   // Same handoff rule as maintenance: the new assignee starts at 待接取.

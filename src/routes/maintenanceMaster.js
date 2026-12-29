@@ -173,13 +173,14 @@ export function createMaintenanceRouter(read=withDb, write=withDispatchTransacti
         if(editing) await conn.query('DELETE FROM public.routine_template_assets WHERE template_id=$1',[template.id]);
         await conn.query('INSERT INTO public.routine_template_assets(template_id,asset_id) SELECT $1, unnest($2::uuid[])',[template.id,assetIds]);
       }
-      if(old?.form){
-        const removed=await conn.query('DELETE FROM public.routine_forms WHERE template_id=$1 AND version=$2 RETURNING template_id',[template.id,old.form.version]);
-        if(!removed.length)throw problem('表單已變更，請重新整理後再編輯',409);
-        changed.push('form');
-      }
+      // Bind older open orders before losing their name-based match on rename.
+      if(old && old.name!==fields.name)await conn.query(`UPDATE public.work_orders
+        SET payload=jsonb_set(payload::jsonb,'{routineTemplateId}',to_jsonb($3::text))::text,updated_at=$4
+        WHERE coalesce(payload::jsonb->>'routineFacilityId',payload::jsonb->>'propertyId',payload::jsonb->>'facilityId')=$1
+        AND payload::jsonb->>'title'=$2 AND payload::jsonb->>'routineTemplateId' IS NULL
+        AND payload::jsonb->>'status' IS DISTINCT FROM 'done' AND payload::jsonb->>'mobileStatus' IS DISTINCT FROM 'done'`,[facilityId,old.name,template.id,Date.now()]);
       await conn.query("INSERT INTO public.maintenance_master_changes(section,record_id,changed_fields) VALUES('routines',$1,$2::text[])",[template.id,changed]);
-      return {id:template.id,formRemoved:Boolean(old?.form)};
+      return {id:template.id,formRemoved:false};
     });
     res.status(editing?200:201).json(result);
   });

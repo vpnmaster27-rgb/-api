@@ -106,19 +106,34 @@ export function sensorCycles(p, id) {
   }
   return result;
 }
-export async function report(c, q) {
-  const rows = [];
-  const from = q.from ? Date.parse(q.from + 'T00:00:00+08:00') : 0;
-  const to = q.to ? Date.parse(q.to + 'T00:00:00+08:00') + 86400000 : Infinity;
+let current;
+export function invalidateReport(){ current=undefined; }
+function period(q) {
+  const today=new Date(Date.now()+28800000).toISOString().slice(0,7);
+  const month=q.month||q.from?.slice?.(0,7)||q.to?.slice?.(0,7)||today;
+  const invalid=()=>{throw Object.assign(new Error('請選擇有效月份與日期範圍'),{status:400});};
+  if(typeof month!=='string'||!/^[1-9][0-9]{3}-(0[1-9]|1[012])$/.test(month))invalid();
+  const day=s=>{
+    const t=Date.parse(s+'T00:00:00+08:00');
+    if(!Number.isFinite(t)||new Date(t+28800000).toISOString().slice(0,10)!==s)invalid();
+    return t;
+  };
+  const from=day(q.from||month+'-01');
+  const to=q.to?day(q.to)+86400000:Date.UTC(Number(month.slice(0,4)),Number(month.slice(5)),1)-28800000;
+  if(from>=to)invalid();
+  return {month,from,to,cache:month===today&&!q.from&&!q.to};
+}
+// Bound both the row set and the sensor history sent over the DB connection.
+// Keep an entire cycle when its first signal falls inside the selected month.
+async function loadPeriod(c,{from,to}) {
+  const rows=[];
   const missing = [];
-  const source = ['beacon', 'partner'].includes(q.kind) ? 'emergency' : q.kind;
   for (const [kind, table] of Object.entries({
     repair: 'repair_tasks',
     maintenance: 'work_orders',
     manual: 'manual_emergencies',
     emergency: 'emergency_tasks',
   })) {
-    if (source && source !== kind) continue;
     if (kind === 'emergency' && !(await c.query("SELECT to_regclass('public.emergency_tasks') AS name"))[0].name) {
       missing.push(kind);
       continue;
@@ -127,22 +142,49 @@ export async function report(c, q) {
       kind === 'maintenance'
         ? 'ARRAY(SELECT asset_id FROM public.work_order_assets WHERE work_order_id=t.id)'
         : 'ARRAY[]::uuid[]';
-    const found = await c.query(
-      `SELECT id,${links} AS assets, payload::jsonb - ARRAY['photo','images','description','timeline','notes','equipment','attachments']::text[] AS p FROM public.${table} t ${kind === 'emergency' ? `WHERE payload->>'sensorTest' IS DISTINCT FROM 'true' OR payload->>'sensorLevel'='YELLOW'` : ''}`
-    );
+    const epoch=expr=>`CASE WHEN (${expr}) ~ '^[0-9]{1,16}$' THEN nullif((${expr})::bigint,0) END`;
+    const scheduled="coalesce(p->>'startAt',p->>'startDate')";
+    const date=kind==='maintenance'?`coalesce(${epoch(scheduled)},
+      CASE WHEN ${scheduled} ~ '^[1-9][0-9]{3}[-/](0[1-9]|1[012])[-/](0[1-9]|[12][0-9]|3[01])$'
+        THEN extract(epoch FROM (to_date(replace(${scheduled},'/','-'),'YYYY-MM-DD')::timestamp AT TIME ZONE 'Asia/Taipei'))*1000 END,
+      ${epoch("p->>'createdAt'")})`:`coalesce(${epoch("p->>'createdAt'")},${epoch("p#>>'{sensorCase,startedAt}'")})`;
+    const sensor=kind==='emergency' ? `UNION ALL
+      SELECT id,ARRAY[]::uuid[],jsonb_build_object('sensorTest',true,'sensorLevel','YELLOW',
+        'sensorId',p->'sensorId','building',p->'building','facilityId',p->'facilityId','stationBeacon',p->'stationBeacon',
+        'sensorCase',jsonb_build_object('phase',p#>'{sensorCase,phase}','history',events))
+      FROM orders CROSS JOIN LATERAL (
+        SELECT jsonb_agg(e ORDER BY pos) AS events FROM (
+          SELECT e,pos, min(${epoch("e->>'at'")}) FILTER(WHERE e->>'type'='signal')
+            OVER(PARTITION BY e->>'cycle') AS first_signal
+          FROM jsonb_array_elements(p#>'{sensorCase,history}') WITH ORDINALITY h(e,pos)
+        ) grouped WHERE first_signal >= $1 AND first_signal < $2
+      ) filtered WHERE p->>'sensorTest'='true' AND p->>'sensorLevel'='YELLOW' AND events IS NOT NULL`:'';
+    const found=await c.query(`WITH orders AS NOT MATERIALIZED (
+      SELECT id,payload::jsonb AS p FROM public.${table}
+    ) SELECT id,${links} AS assets,p - ARRAY['photo','images','description','timeline','notes','equipment','attachments']::text[] AS p
+      FROM orders t WHERE ${kind==='emergency'?"p->>'sensorTest' IS DISTINCT FROM 'true' AND ":''}
+      ${date} >= $1::bigint AND ${date} < $2::bigint ${sensor}`,[from,to]);
     for (const { id, p, assets } of found) {
       if (kind === 'emergency' && p.sensorTest === true) {
-        if (q.kind !== 'partner' && !q.asset && (!q.site || p.facilityId === q.site)) rows.push(...sensorCycles(p, id));
+        rows.push(...sensorCycles(p,id));
         continue;
       }
-      if (q.kind === 'beacon') continue;
-      const r = summarize(kind, p, id, assets);
-      if ((q.site && r.site !== q.site) || (q.asset && !r.assets.includes(q.asset))) continue;
-      rows.push(r);
+      rows.push(summarize(kind,p,id,assets));
     }
   }
-  const selected = rows
-    .filter((r) => (!q.from && !q.to) || (r.date && r.date >= from && r.date < to))
+  return {rows,missing};
+}
+export async function report(c,q={}) {
+  const range=period(q);
+  if(range.cache && (current?.month!==range.month || current.until<=Date.now())){
+    const entry={month:range.month,until:Date.now()+60000,promise:loadPeriod(c,range)};
+    current=entry;
+    entry.promise.catch(()=>{if(current===entry)invalidateReport();});
+  }
+  const {rows,missing}=await (range.cache?current.promise:loadPeriod(c,range));
+  const selected=rows
+    .filter(r=>r.date>=range.from&&r.date<range.to&&(!q.site||r.site===q.site)&&(!q.asset||r.assets.includes(q.asset))
+      && (!q.kind || (q.kind==='beacon'?r.cycle!=null:q.kind==='partner'?r.kind==='emergency'&&r.cycle==null:q.kind===r.kind)))
     .sort((a, b) => b.date - a.date);
-  return { rows: selected, summary: stats(selected), missing, undated: rows.filter((r) => !r.date).length };
+  return {month:range.month,rows:selected,summary:stats(selected),missing};
 }

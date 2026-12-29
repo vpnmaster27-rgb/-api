@@ -1,3 +1,4 @@
+import {appScope} from '../appScope.js';
 import { Router } from 'express';
 import { withDb,withDispatchTransaction } from '../db.js';
 import { serverClock } from '../serverClock.js';
@@ -28,7 +29,9 @@ usersRouter.post('/users',requireSession,createAccountHandler);
  * 前端停留在「技師名冊」時會定時輪詢這支端點，
  * 因此在資料庫更新使用者後，名冊會自動跟著變動。
  */
-usersRouter.get('/users', async (_req, res, next) => {
+usersRouter.get('/users', roster);
+usersRouter.get('/users/app',requireSession,roster);
+async function roster(req,res,next) {
   try {
     const now=Date.now();
     const users = await withDb(async (conn) => {
@@ -36,7 +39,8 @@ usersRouter.get('/users', async (_req, res, next) => {
       const rows = await conn.query(
         'SELECT id, account, username, group_label AS "group", role, supervisor, is_present FROM public.users ORDER BY id',
       );
-      return (rows ?? []).map((row) => ({
+      const scope=req.authUser && await appScope(conn,req.authUser);
+      return (rows ?? []).filter(row=>!scope||scope.member(row.account)).map((row) => ({
         id: Number(row.id),
         account: row.account == null ? null : Number(row.account),
         username: String(row.username ?? '').trim(),
@@ -60,4 +64,4 @@ usersRouter.get('/users', async (_req, res, next) => {
   } catch (err) {
     return next(err);
   }
-});
+}

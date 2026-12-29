@@ -92,12 +92,14 @@ authRouter.post('/password/change', requireSession, async (req, res, next) => {
     if (typeof password !== 'string' || [...password].length < 4 || [...password].length > 10 || password !== confirmation) {
       return res.status(400).json({ message: '新密碼需為 4～10 碼，且兩次輸入必須一致' });
     }
-    // Reusing the initial password is allowed by the agreed business rule.
+    if (password.trim() === String(req.authUser.account)) return res.status(400).json({message:'新密碼不可與帳號相同'});
     const session = await withDispatchTransaction(async c => {
-      await c.query('UPDATE public.users SET password=$1,must_change_password=false WHERE id=$2', [password, req.authUser.id]);
+      const changed = await c.query('UPDATE public.users SET password=$1,must_change_password=false WHERE id=$2 AND password IS DISTINCT FROM $1 RETURNING id', [password, req.authUser.id]);
+      if (!changed.length) return null;
       await c.query('DELETE FROM public.app_sessions WHERE user_id=$1', [req.authUser.id]);
       return issueSession({ ...req.authUser, must_change_password: false }, c);
     });
+    if (!session) return res.status(400).json({message:'新密碼不可與原密碼相同'});
     res.json(session);
   } catch (error) { next(error); }
 });

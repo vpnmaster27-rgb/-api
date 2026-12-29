@@ -11,7 +11,7 @@ export async function test(base, require) {
       if (
         url.startsWith('file:') ||
         url.startsWith(base + '/api/operations/') ||
-        url === base + '/api/login' ||
+        url === base + '/api/login' || url === base+'/api/users' || url===base+'/api/tasks' || url===base+'/api/web/repairs' ||
         url === base + '/api/session/logout'
       )
         return route.continue();
@@ -29,9 +29,15 @@ export async function test(base, require) {
     await page.fill('.ops [name=account]', '101');
     await page.fill('.ops [name=password]', 'test');
     await page.getByText('進入管理').click();
-    await page.locator('[data-history]').first().waitFor();
+    await page.locator('[data-history]').first().waitFor().catch(async error=>{console.error(errors,(await page.locator('.ops').innerText()).slice(-320));throw error;});
     assert.doesNotMatch(await page.locator('#ops-result').innerText(), /到場/);
     assert.match(await page.locator('#ops-result').innerText(), /烽火台燈號持續/);
+    const current=await page.inputValue('.ops [name=month]');
+    assert.match(current,/^\d{4}-\d{2}$/);
+    await page.fill('.ops [name=month]','1970-01');
+    await page.locator('[data-history]').first().waitFor();
+    await page.fill('.ops [name=month]',current);
+    await page.locator('[data-history]').first().waitFor();
     await page.selectOption('.ops [name=kind]', 'partner');
     await page.getByText('查詢', {exact:true}).click();
     await page.locator('[data-history]').first().waitFor();
@@ -66,6 +72,18 @@ export async function test(base, require) {
     assert.equal(await page.locator('[data-tab]').count(), 1);
     await page.locator('[data-history]').first().click();
     await page.locator('#ops-detail h3').waitFor();
+
+    await page.setViewportSize({width:1366,height:820});
+    await page.locator('[data-view=workorders]').first().click();
+    await page.locator('#wo-new').click();
+    await page.selectOption('#m-site',{index:1});
+    await page.fill('#m-title','瀏覽器測試叫修');
+    await page.selectOption('#m-cat','機電類');
+    await page.selectOption('#m-assignee',{index:1});
+    await page.selectOption('#m-item','插座');
+    await page.fill('#m-desc','燈具維修');
+    await page.locator('#m-submit').click();
+    await page.getByText(/瀏覽器測試叫修.*待接取/).first().waitFor();
     assert.deepEqual(errors, []);
     assert.ok(overflow[0] <= overflow[1] + 1);
   } finally {

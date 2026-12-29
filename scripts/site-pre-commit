@@ -1,0 +1,16 @@
+#!/bin/sh
+# GitHub Desktop can stage individual files. Verify that the staged site and
+# the desktop source agree, without staging any additional changes.
+set -eu
+if git diff --cached --quiet -- site src scripts/check-release.mjs package.json; then exit 0; fi
+if test -f ../tools/publish-static-site.mjs; then
+  node ../tools/publish-static-site.mjs --check || {
+    echo "請在 web/backend 執行 npm run site:sync，再勾選更新的 site 檔案。" >&2
+    exit 1
+  }
+fi
+node scripts/check-release.mjs --staged
+git diff --quiet -- site/release.json || {
+  echo "請同時勾選 site/release.json 及對應的網站更新。" >&2
+  exit 1
+}

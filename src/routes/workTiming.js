@@ -6,6 +6,7 @@ import { taskKind,validateTiming,summarizeTiming } from '../workTiming.js';
 import { isBeaconTask,summarizeBeaconReports } from '../beaconReports.js';
 import { syncCompletedTaskLogs } from '../taskLogSync.js';
 import { takeOverWorkOrder } from '../supervisorTakeover.js';
+import {appScope,ownsOrder} from '../appScope.js';
 import { assertLatestMutation, mutationTime } from '../taskMutation.js';
 
 import {readCache} from '../readCache.js';
@@ -31,8 +32,7 @@ async function resolveLogTask(conn,record,task){
  */
 function ownership(task,record,user){
   if(!task)return {owner:false,priorOwner:false};
-  const owner=Number(task.assignedAccount||task.assignedToId)===Number(record.account)
-    || task.technicianName===user.username || task.assignedTo===user.username;
+  const owner=ownsOrder(task,user);
   const startedAt=Number(record.startedAt)||0;
   const priorOwner=startedAt>0&&(
     (task.transferredFrom===user.username&&startedAt<=Number(task.transferredAt))
@@ -72,30 +72,35 @@ async function storeRecord(conn,record,user,logs){
   const title=task?.title||String(record.title||'').trim().slice(0,300);
   if(!title||(!task&&!/^(repair|emergency)-/.test(record.taskId)))throw statusError(400,'找不到計時任務');
   let {owner,priorOwner}=ownership(task,record,user);
-  const modifiedAt=mutationTime(record.clientModifiedAt,mutationTime(record.completedAt,mutationTime(record.startedAt)));
-  const superseded=Boolean(task && owner && record.clientModifiedAt && modifiedAt<Number(task.lastModifiedAt));
+  const modifiedAt=mutationTime(task);
+  const writing=task&&(!existing||existing.revision<record.revision)&&!existing?.completed_at;
+  if(task&&existing&&record.revision===existing.revision&&record.status!==existing.status)throw statusError(409,'已有其他操作先送達後台，請重新整理');
+  if(task&&existing?.status==='transferred')throw statusError(409,'工單已轉派');
+  if(writing&&owner){
+    assertLatestMutation(task,record.baseVersion);
+    if(task.status==='done'||task.mobileStatus==='done')throw statusError(409,'工單已完成');
+  }
   const historical=!owner&&!priorOwner&&!existing&&handledBefore(task,user);
   if(task&&!owner&&!priorOwner&&!existing&&!historical){
     // 主管可以直接接手；其他帳號一律擋下，避免代為完成或工時歸錯人。
     if(user.supervisor!==true)throw statusError(403,'此任務已改派給其他人，請聯絡主管');
-    assertLatestMutation(task,modifiedAt);
+    if(!(await appScope(conn,user)).includes(task))throw statusError(403,'非派駐大樓工單');
+    assertLatestMutation(task,record.baseVersion);
     task=await handOverToSupervisor(conn,task,record,user,modifiedAt);
     owner=true;
   }
-  if(task&&owner&&record.status==='done'&&!existing?.completed_at&&!superseded)await requireSubmission(conn,task);
+  if(task&&owner&&record.status==='done'&&!existing?.completed_at)await requireSubmission(conn,task);
   await conn.query(`INSERT INTO public.task_work_times(id,task_id,task_title,task_kind,account,employee_name,started_at,completed_at,revision,status,paused_ms,paused_at)
     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) ON CONFLICT(id) DO UPDATE SET completed_at=EXCLUDED.completed_at,revision=EXCLUDED.revision,status=EXCLUDED.status,paused_ms=EXCLUDED.paused_ms,paused_at=EXCLUDED.paused_at,received_at=NOW()
     WHERE task_work_times.revision<EXCLUDED.revision AND task_work_times.completed_at IS NULL`,
   [record.id,record.taskId,title,task?taskKind(task):'nonroutine',record.account,user.username,record.startedAt,record.completedAt,record.revision,record.status,record.pausedMs || 0,record.pausedAt || null]);
   // Only the current owner may move the work order itself; 補傳的歷史紀錄只寫入工時表。
-  if(task&&owner&&modifiedAt>(task.lastModifiedAt||0)&&(!existing||existing.revision<record.revision)&&!existing?.completed_at){
-    // Never let an older start/upload retry undo a completed work order.
-    if(record.clientModifiedAt || task.status!=='done'||record.status==='done'){
-      const updated={...task,lastModifiedAt:modifiedAt,lastModifiedBy:user.username,mobileStatus:record.status,status:record.status==='done'?'done':task.status==='vendor'?'vendor':'progress',
+  if(writing&&owner){
+      const updated={...task,timingId:record.id,timingRevision:record.revision,lastModifiedAt:modifiedAt,lastModifiedBy:user.username,mobileStatus:record.status,status:record.status==='done'?'done':task.status==='vendor'?'vendor':'progress',
         acceptedAt:record.startedAt,completedAt:record.completedAt,
         timeline:[...(task.timeline||[]),{time:record.completedAt||record.startedAt||Date.now(),text:`${user.username}：${record.status==='done'?'標記完成':record.status==='uploaded'?'已上傳':'接取任務'}`} ]};
       await conn.query('UPDATE public.work_orders SET payload=$1,updated_at=$2 WHERE id=$3',[JSON.stringify(updated),Date.now(),task.id]);
-    }
+      task=updated;
   }
   // 「每筆任務」紀錄：只在這筆工時第一次變成完成時寫一次，重送不會重複。
   const firstCompletion=record.status==='done'&&Number(record.completedAt)>0
@@ -107,7 +112,7 @@ async function storeRecord(conn,record,user,logs){
       handler:user.username,account:user.account,pausedMs:record.pausedMs,
     });
   }
-  return {id:record.id,revision:record.revision,...(historical?{historical:true}:{}),...(superseded?{currentTask:task}:{})};
+  return {id:record.id,revision:record.revision,...(historical?{historical:true}:{}),...(task&&owner?{lastModifiedAt:task.lastModifiedAt||0}:{})};
 }
 
 workTimingRouter.get('/work-times/capabilities',requireSession,(_req,res)=>res.json({pauseTiming:true}));
@@ -173,8 +178,8 @@ workTimingRouter.get('/reports/task-durations',async(_req,res,next)=>{
         if(!task?.id)continue;
         knownIds.add(String(task.id));
         // Older App repairs predate the source field, but store their creator.
-        if(/^repair-/.test(task.id)&&task.createdByAccount!=null&&taskKind(task)==='nonroutine'
-          && !task.sensorTest&&!task.externalEventId&&[null,undefined,'app','android','import'].includes(task.source))
+        if(/^repair-/.test(task.id)&&(task.createdByAccount!=null||task.source==='web')&&taskKind(task)==='nonroutine'
+          && !task.sensorTest&&!task.externalEventId&&[null,undefined,'app','android','import','web'].includes(task.source))
           reportTasks.push(task);
       }
       for(const task of manual){
@@ -186,7 +191,7 @@ workTimingRouter.get('/reports/task-durations',async(_req,res,next)=>{
       const key=value=>String(value??'').normalize('NFKC').replace(/\s+/g,'').toLowerCase();
       const reserved=new Set(templates.flatMap(t=>[t.name,t.source==='系統管理員'?'':t.source]).map(key).filter(Boolean));
       // Exclude before aggregating so timing rows cannot recreate a manual group.
-      const included=reportTasks.filter(t=>taskKind(t)==='routine'||!reserved.has(key(t.title)));
+      const included=reportTasks.filter(t=>taskKind(t)==='routine'||t.source==='web'||!reserved.has(key(t.title)));
       const reportIds=new Set(included.map(t=>String(t.id)));
       const records=await readCache.rows(conn,'task_work_times');
       // Only emergency sensor orders own lamp histories. Free-text titles on

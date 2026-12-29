@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import { once } from 'node:events';
+if(process.env.RENDER_GIT_COMMIT)await import('../scripts/check-release.mjs');
 
 const { createApp } = await import('./app.js');
 const { shutdown, healthCheck } = await import('./db.js');

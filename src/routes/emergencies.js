@@ -1,3 +1,5 @@
+import { checkToday } from '../todayDispatch.js';
+import {appScope} from '../appScope.js';
 import {resolveLocation} from '../operations.js';
 import { Router } from 'express';
 import { keepTask } from '../taskRetention.js';
@@ -62,7 +64,9 @@ emergenciesRouter.post('/emergencies/manual',run(async(req,res)=>{
   res.status(201).json({task});
 }));
 const listEmergencies=run(async(req,res)=>{
+  let scope;
   const allRows=await withDb(async c=>{
+    if(!req.webAdministrator)scope=await appScope(c,req.authUser);
     const external=await readCache.rows(c,'emergency_tasks');
     if(req.webAdministrator||!(await c.query("SELECT to_regclass('public.manual_emergencies') AS name"))[0].name)return external;
     const manual=await c.query(`SELECT id,payload,revision,status,updated_at FROM public.manual_emergencies
@@ -72,6 +76,7 @@ const listEmergencies=run(async(req,res)=>{
   });
   const rows=allRows.filter(row=>{
     const task=row.payload;
+    if(scope && String(task.assignedToId)!==String(req.authUser.account) && !scope.includes(task))return false;
     if(String(task.sensorTest)==='true'){
       if(String(task.sensorVisible)!=='true'||task.sensorLevel==='MAINTENANCE')return false;
       if(req.webAdministrator)return true;
@@ -79,8 +84,8 @@ const listEmergencies=run(async(req,res)=>{
         String(task.assignedToId)===String(req.authUser.account) ||
         (req.authUser.supervisor===true && task.sensorCase?.phase==='review'));
     }
-    return req.authUser.supervisor===true||String(task.assignedToId)===String(req.authUser.account)
-      ||(task.assignedToId==null&&['OPEN','UNASSIGNED'].includes(row.status));
+    return req.webAdministrator||String(task.assignedToId)===String(req.authUser.account)
+      ||(req.authUser.supervisor===true&&task.assignedToId==null&&['OPEN','UNASSIGNED'].includes(row.status));
   }).sort((a,b)=>Number(b.updated_at)-Number(a.updated_at)||String(a.id).localeCompare(String(b.id)));
   const tasks=rows.map(taskFrom).filter(task=>keepTask(task));
   // Also order older clients that render the response as-is.
@@ -144,11 +149,16 @@ async function mutate(req,transfer,claim=false){
     const [row]=await conn.query(`SELECT payload,revision FROM public.${table} WHERE id=$1 FOR UPDATE`,[id]);
     if(!row)repairError(404,'找不到此緊急異常案件');
     const previous=taskFrom(row),user=req.authUser;
+    const today=transfer && !req.webAdministrator && req.body?.todayDispatch===true && await checkToday(conn,'emergency',previous,user,req.body);
+    if(!req.webAdministrator&&(transfer||claim)){
+      const scope=await appScope(conn,user);
+      if(!scope.includes(previous)||(transfer&&!scope.member(req.body?.account)))repairError(403,'請確認案件與人員屬於同一棟大樓');
+    }
     if(previous.sensorTest===true){
       if(req.webAdministrator)repairError(403,'請使用 App 操作烽火台任務。');
       if(!transfer&&!claim&&req.body?.status!=='waiting_upload')repairError(400,'請使用感測器表單操作。');
       if(!transfer && claim!==(previous.assignedToId==null))repairError(409,'處理人已變更，請重新整理。');
-      await sensorAction(conn,previous.sensorId,transfer?'assign':'claim',req.body??{},user,previous.id);
+      await sensorAction(conn,previous.sensorId,transfer?'assign':'claim',req.body??{},user,previous.id,today);
       const [current]=await conn.query('SELECT payload,revision FROM public.emergency_tasks WHERE id=$1',[id]);
       return forApp(taskFrom(current),user);
     }
@@ -198,7 +208,7 @@ async function mutate(req,transfer,claim=false){
   if(!transfer&&repairStatus(task)==='done')await syncCompletedTaskLogs();
   return forClient(task);
 }
-emergenciesRouter.post('/emergencies/:id/transfer',run(async(req,res)=>res.json({task:await mutate(req,true)})));
+emergenciesRouter.post('/emergencies/:id/transfer',run(async(req,res)=>{const task=await mutate(req,true);res.json(req.body?.todayDispatch===true?{ok:true}:{task});}));
 emergenciesRouter.post('/emergencies/:id/status',run(async(req,res)=>res.json({task:await mutate(req,false)})));
 emergenciesRouter.post('/emergencies/:id/claim',run(async(req,res)=>res.json({task:await mutate(req,false,true)})));
 emergenciesRouter.post('/web/emergencies/:id/transfer',run(async(req,res)=>res.json({task:await mutate(req,true)})));

@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import { readFileSync } from 'node:fs';
 import pg from 'pg';
 
 const { Pool } = pg;
@@ -8,15 +9,18 @@ if (!connectionString) {
   throw new Error('缺少 DATABASE_URL，請設定 Supabase PostgreSQL 連線字串');
 }
 
-// node-postgres connection-string SSL options replace its explicit `ssl`
-// object. Strip Supabase's optional sslmode parameter so TLS is controlled here.
+// URL SSL parameters take precedence in pg. Never accept a downgrade.
 const connectionUrl = new URL(connectionString);
-connectionUrl.searchParams.delete('sslmode');
+for (const key of [...connectionUrl.searchParams.keys()]) {
+  if (/^ssl|^uselibpqcompat$|^host(addr)?$/i.test(key)) connectionUrl.searchParams.delete(key);
+}
+const ca = process.env.DB_CA_PEM?.replaceAll('\\n','\n') ||
+  (/\.supabase\.(com|co)$/i.test(connectionUrl.hostname) ? readFileSync(new URL('./supabase-root.crt', import.meta.url), 'utf8') : undefined);
 
 // Render 與其他雲端主機使用環境變數保存連線字串；不得輸出連線資訊。
 export const pool = new Pool({
   connectionString: connectionUrl.toString(),
-  ssl: { rejectUnauthorized: false },
+  ssl: { rejectUnauthorized: true, ca, servername: connectionUrl.hostname },
   max: Number.parseInt(process.env.DB_POOL_SIZE ?? '5', 10),
   idleTimeoutMillis: 30_000,
   connectionTimeoutMillis: 10_000,

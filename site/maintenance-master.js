@@ -102,7 +102,7 @@
     function renderTools() {
       const buildings=el('select');
       catalog.facilities.rows.forEach(r=>buildings.add(option(r.id,r.name)));
-      buildings.value=facility; buildings.onchange=()=>{facility=buildings.value;list();};
+      buildings.value=facility; buildings.onchange=()=>{facility=buildings.value;renderTools();list();};
       toolbar.replaceChildren(field('大樓',buildings));
       if(view==='catalog') {
         const types=el('select');
@@ -119,7 +119,9 @@
         const download=el('a','下載空白表格','btn');
         download.href=base+'/api/web/maintenance/forms/template';
         download.download='例行任務表單.xlsx';
-        toolbar.append(file,download,button('匯入表單',()=>file.click()),button('新增例行任務',()=>editRoutine(),true));
+        const upload=button('匯入表單',()=>file.click());
+        upload.disabled=!routines.some(r=>r.facilityId===facility);
+        toolbar.append(button('新增例行任務',()=>editRoutine(),true),download,file,upload,el('small','先建立本棟例行任務，再整批匯入。重複工項以新表單取代，其他工項保留。'));
       }
     }
     function formDialog(title){
@@ -299,8 +301,7 @@
           name:name.value,cycle:cycle.value,people:Number(people.value),assetIds:[...selected],facilityId:facility,
           revision:row?.revision,formVersion:row?.form?.version,dispatchTime:time.value,manualMinutes:minutes.value===''?null:Number(minutes.value)})});
         if(!row)search='';
-        if(result.formRemoved)onImported?.(facility,[{name:row.name,removed:true}]);
-        await reload(result.formRemoved?'已更新任務並移除原表單，已填答紀錄保留。':row?'已更新例行任務。':'已新增例行任務。');
+        await reload(row?'已更新例行任務。':'已新增例行任務。');
       });
       name.required=true;name.maxLength=120;cycles.forEach(c=>cycle.add(option(c,c)));people.type='number';people.min='1';people.step='1';people.required=true;
       for(let i=0;i<48;i++) {
@@ -350,7 +351,7 @@
         }
       }
       searchBox.oninput=showAssets;pick.classList.add('mm-wide');estimate.className='mm-wide';
-      if(row?.form)body.append(el('p','儲存任務變更會刪除目前的表單（'+row.form.questions.length+' 題）。已填答紀錄與照片會保留，後續若需填寫請重新匯入表單。','mm-wide mm-error'));
+      if(row?.form)body.append(el('p','編輯任務將保留現有表單與填答紀錄。','mm-wide'));
       body.append(field('名稱',name),field('週期',cycle),field('人數',people),field('發佈時間',time),
         el('small','重新排程後生效。08:35 派發 08:35～13:00 前的任務；13:00 派發 13:00～18:00 前的任務；18:00 派發當天 18:00～隔天 08:35 前的任務。','mm-wide'),
         field('預估時間（分鐘）',minutes),field('搜尋設備',searchBox),estimate,pick);

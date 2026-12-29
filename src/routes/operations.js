@@ -1,3 +1,4 @@
+import {appScope} from '../appScope.js';
 import { Router } from 'express';
 import sharp from 'sharp';
 import { requireSession } from '../authSessions.js';
@@ -45,7 +46,12 @@ export function createOperationsRouter(read = withDb, write = withDispatchTransa
   r.use(auth);
   r.get(
     '/directory',
-    run(async (req, res) => res.json(await read((c) => directory(c))))
+    run(async (req, res) => res.json(await read(async c=>{
+      const data=await directory(c);
+      const scope=await appScope(c,req.authUser);
+      data.postings=data.postings.filter(p=>scope.sites.has(p.facility_id));
+      return data;
+    })))
   );
   r.get(
     '/history/:kind/:id',
@@ -88,11 +94,16 @@ export function createOperationsRouter(read = withDb, write = withDispatchTransa
           if (!Object.hasOwn(stores, kind)) fail(400, '案件種類錯誤');
           const [info] = await c.query(
             `SELECT payload::jsonb->>'description' AS description,
-        payload::jsonb->'applicableSops' AS sops,payload::jsonb->>'locationNote' AS location, payload::jsonb->>'photo' AS photo,
+        payload::jsonb->'timeline' AS timeline,payload::jsonb->'applicableSops' AS sops,payload::jsonb->>'locationNote' AS location, payload::jsonb->>'photo' AS photo,
         payload::jsonb->>'floorName' AS floor,payload::jsonb->>'spaceName' AS space,payload::jsonb->>'assetName' AS asset
         FROM public.${stores[kind]} WHERE id=$1`,
             [id]
           );
+          if(kind==='maintenance'&&Array.isArray(info?.timeline)){
+            for(const e of info.timeline)if(e.formVersion)events.push({occurred_at:e.time,action:e.text.split('：').pop(),operator_name:e.text.split('：')[0],detail:{}});
+            events.sort((x,y)=>Number(x.occurred_at)-Number(y.occurred_at));
+          }
+          if(info)delete info.timeline;
           return { events, files, info };
         })
       );
@@ -177,7 +188,7 @@ export function createOperationsRouter(read = withDb, write = withDispatchTransa
       const id = req.params.id;
       const list = await read((c) =>
         c.query(
-          `SELECT w.id, w.payload::jsonb->>'title' AS title,w.payload::jsonb->>'status' AS status FROM public.work_order_assets a JOIN public.work_orders w ON w.id=a.work_order_id WHERE a.asset_id=$1
+          `SELECT w.id, w.payload::jsonb->>'title' AS title,w.payload::jsonb->>'status' AS status FROM public.work_order_assets a JOIN public.work_orders w ON w.id=a.work_order_id WHERE a.asset_id=$1 AND ($3 OR coalesce(w.payload::jsonb->>'assignedAccount',w.payload::jsonb->>'assignedToId')=$4)
       UNION ALL SELECT id,payload->>'title',payload->>'status' FROM public.repair_tasks WHERE payload->>'assetId'=$2 AND ($3 OR payload->>'assignedToId'=$4)
       UNION ALL SELECT id::text,payload->>'title',payload->>'status' FROM public.manual_emergencies WHERE payload->>'assetId'=$2 AND ($3 OR payload->>'assignedToId'=$4)`,
           [id, id, manage(req), String(req.authUser.account)]

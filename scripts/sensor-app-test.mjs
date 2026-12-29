@@ -24,8 +24,8 @@ function fixture(){
     }
     throw Error(sql);
   }};
-  return {rows,notifications,act:(user,action,revision,fields={},id=null)=>
-    sensorAction(conn,'CURRENT',action,{revision,...fields},user,id)};
+  return {rows,notifications,act:(user,action,revision,fields={},id=null,today=false)=>
+    sensorAction(conn,'CURRENT',action,{revision,...fields},user,id,today)};
 }
 test('start atomically claims the visible lamp, rejects stale or hidden orders',async()=>{
   const {act,rows}=fixture();
@@ -93,4 +93,18 @@ test('text and a decodable photo are both mandatory; lower levels never interrup
   assert.equal(next.photoId,null);
   assert.equal(next.draft,'');
   assert.equal(next.worker,null);
+});
+
+test('today transfer keeps the shared draft and resets acceptance for all three slots',async()=>{
+  const {act,rows}=fixture();
+  await act(boss,'claim',1,{},'YELLOW');
+  await act(boss,'draft',2,{text:'保留文字'});
+  await assert.rejects(act(boss,'assign',3,{account:123},'YELLOW'),{status:409});
+  await assert.rejects(act(worker,'assign',3,{account:123},'YELLOW',true),{status:403});
+  const group=await act(boss,'assign',3,{account:123},'YELLOW',true);
+  assert.equal(group.phase,'assigned');
+  assert.ok(rows.every(r=>r.payload.sensorCase.draft==='保留文字' && r.payload.assignedToId===123 && !r.payload.acceptedAt));
+  await act(worker,'claim',4,{},'YELLOW');
+  await act(worker,'submit',5,{text:'ok',photo});
+  await assert.rejects(act(boss,'assign',6,{account:123},'YELLOW',true),{status:409});
 });

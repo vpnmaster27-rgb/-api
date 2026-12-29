@@ -1,3 +1,5 @@
+import { checkToday } from '../todayDispatch.js';
+import {appScope} from '../appScope.js';
 import { Router } from 'express';
 import { keepTask } from '../taskRetention.js';
 import { withDb, withDispatchTransaction } from '../db.js';
@@ -23,6 +25,7 @@ async function insertRepair(conn, body, user, legacy = false) {
   const [existing] = await conn.query('SELECT payload,revision FROM public.repair_tasks WHERE id=$1', [body.id]);
   // Old local snapshots may only import once, never overwrite a transferred task.
   if(existing){
+    if((existing.payload.source==='web')!==!!user.web && !legacy)repairError(409,'案件編號已使用');
     if(!legacy&&existing.payload.createdByAccount!=null&&String(existing.payload.createdByAccount)!==String(user.account))
       repairError(409,'案件編號已使用，請重新整理');
     return taskFrom(existing);
@@ -37,16 +40,16 @@ async function insertRepair(conn, body, user, legacy = false) {
   const createdAt=legacy?null:operationTime(body,stamp);
   const dueAt=Number(body.dueAt)||null;
   if(body.dueAt!=null&&(!Number.isSafeInteger(dueAt)||dueAt<createdAt||dueAt>8640000000000000))repairError(400,'完成期限早於建單時間');
-  const applicableSops=body.source==='android'?await conn.query(`SELECT id,code,title,version,url FROM public.ops_sops
+  const applicableSops=user.web||body.source==='android'?await conn.query(`SELECT id,code,title,version,url FROM public.ops_sops
     WHERE active AND (facility_id IS NULL OR facility_id=$1) AND (asset_id IS NULL OR asset_id=$2)
     AND (category IS NULL OR category=$3)`,[body.facilityId||null,body.assetId||null,body.category]):[];
-  const task = { applicableSops,createdAt,dueAt,operationAt:createdAt,source:body.source==='android'?'android':legacy?'import':'app',
+  const task = { applicableSops,dispatchedAt:legacy?null:stamp,createdAt,dueAt,operationAt:createdAt,source:user.web?'web':body.source==='android'?'android':legacy?'import':'app',
     legacyImport:legacy,id: body.id, title: body.title.trim(), date: body.date.trim(), category: body.category,
     item: body.item.trim(), description: body.description.trim(), notes: String(body.notes || '').slice(0,20000),
     photo: typeof body.photo === 'string' ? body.photo : '', building: String(body.building || ''),
     ...await resolveLocation(conn,body),locationNote:String(body.locationNote||'').slice(0,200),
     assignedToId: Number(person.account), assignedTo: person.username, assignedBy: user.username,
-    createdByAccount: Number(user.account), status, mobileStatus: status,
+    createdByAccount: user.web?null:Number(user.account), status, mobileStatus: status,
     acceptedAt: legacy && Number(body.acceptedAt) > 0 ? Number(body.acceptedAt) : null,
     completedAt: status === 'done' ? (Number(body.completedAt) || Date.now()) : null,
     pausedMs: legacy ? Math.max(0, Number(body.pausedMs) || 0) : 0,
@@ -56,8 +59,26 @@ async function insertRepair(conn, body, user, legacy = false) {
   const [current] = await conn.query('SELECT payload,revision FROM public.repair_tasks WHERE id=$1',[task.id]);
   return taskFrom(current);
 }
+const webRepairSummary=({id,title,assignedTo,building,facilityId,status,createdAt,date,category})=>
+  ({id,title,assignedTo,building,facilityId,status,createdAt,date,category});
+repairsRouter.post('/web/repairs',run(async(req,res)=>{
+  if(!/^repair-web-[\da-f-]{36}$/i.test(req.body?.id)||!req.body?.facilityId)repairError(400,'請確認建物與叫修編號');
+  const task=await withDispatchTransaction(c=>insertRepair(c,{...req.body,operationAt:null},
+    {web:true,supervisor:true,username:'系統管理員'}));
+  res.status(201).json({task:webRepairSummary(task)});
+}));
+repairsRouter.get('/web/repairs',run(async(req,res)=>{
+  const rows=await withDb(c=>readCache.rows(c,'repair_tasks'));
+  const tasks=rows.filter(r=>r.payload.source==='web').map(r=>webRepairSummary(r.payload))
+    .sort((a,b)=>b.createdAt-a.createdAt);
+  res.set('Cache-Control','no-store').json({tasks});
+}));
 repairsRouter.get('/repairs', run(async (req,res) => {
-  const rows = (await withDb(c => readCache.rows(c,'repair_tasks'))).filter(row=>req.authUser.supervisor===true||String(row.payload.assignedToId)===String(req.authUser.account)).sort((a,b)=>Number(b.updated_at)-Number(a.updated_at));
+  const rows = (await withDb(async c=>{
+    const scope=req.authUser.supervisor && await appScope(c,req.authUser);
+    return (await readCache.rows(c,'repair_tasks')).filter(({payload:p})=>String(p.assignedToId)===String(req.authUser.account)||
+      (scope&&scope.includes(p)&&!p.assignedToId));
+  })).sort((a,b)=>Number(b.updated_at)-Number(a.updated_at));
   res.set('Cache-Control','no-store').json({ tasks: rows.map(taskFrom).filter(task=>keepTask(task)) });
 }));
 repairsRouter.post('/repairs', run(async (req,res) => {
@@ -73,7 +94,7 @@ repairsRouter.post('/repairs/import', run(async (req,res) => {
 function operationTime(body,now){
   if(!body.operationAt)return now;
   const at=body.operationAt;
-  if(!Number.isSafeInteger(at)||at<1000000000000||at>now+300000)repairError(400,'請核對手機時間');
+  if(!Number.isSafeInteger(at)||at<1000000000000||at>now+300000)return now;
   return Math.min(at,now);
 }
 async function mutate(req, transfer) {
@@ -91,15 +112,16 @@ async function mutate(req, transfer) {
         repairError(409,'此操作已處理，請重新整理');
       }
     }
-    checkRepairWrite(previous, req.authUser, req.body?.revision);
-    const now = transfer?Date.now():operationTime(req.body,Date.now());
-    if(!transfer&&req.body.operationAt&&now<(previous.operationAt||previous.acceptedAt||0))repairError(409,'操作時間早於上一筆紀錄');
+    if(transfer && req.body?.todayDispatch===true) await checkToday(conn,'repair',previous,req.authUser,req.body);
+    else checkRepairWrite(previous, req.authUser, req.body?.revision);
+    const now=transfer?Date.now():Math.max(previous.operationAt||previous.acceptedAt||0,operationTime(req.body,Date.now()));
+    if(transfer&&!(await appScope(conn,req.authUser)).member(req.body.account))repairError(403,'請選擇同棟人員');
     const next = transfer
       ? transferRepair(previous,await targetPerson(conn,req.body?.account),req.authUser,now)
       : changeRepairStatus(previous,req.body?.status,now);
     next.operationAt=now;
     next.lastModifiedBy=req.authUser.username;
-    next.source=req.body.opId?'android':'app';
+    next.source=previous.source||'app';
     next.revision = previous.revision + 1;
     // Keep timing in the existing reports without counting a handoff as completion.
     if (previous.acceptedAt || next.acceptedAt) {
@@ -117,4 +139,4 @@ async function mutate(req, transfer) {
   return task;
 }
 repairsRouter.post('/repairs/:id/status', run(async(req,res) => res.json({task:await mutate(req,false)})));
-repairsRouter.post('/repairs/:id/transfer', run(async(req,res) => res.json({task:await mutate(req,true)})));
+repairsRouter.post('/repairs/:id/transfer', run(async(req,res) => {const task=await mutate(req,true);res.json(req.body?.todayDispatch===true?{ok:true}:{task});}));

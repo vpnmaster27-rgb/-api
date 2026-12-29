@@ -1,3 +1,4 @@
+import {invalidateReport} from './operationsReport.js';
 import 'dotenv/config';
 import {createOperationsRouter} from './routes/operations.js';
 import express from 'express';
@@ -5,6 +6,8 @@ import cors from 'cors';
 import { isIP } from 'node:net';
 import { ipKeyGenerator, rateLimit } from 'express-rate-limit';
 import { authRouter } from './routes/auth.js';
+import { requireSession } from './authSessions.js';
+import { listToday } from './todayDispatch.js';
 import { usersRouter } from './routes/users.js';
 import { systemRouter } from './routes/system.js';
 import { tasksRouter } from './routes/tasks.js';
@@ -42,6 +45,7 @@ export function createApp() {
   app.disable('x-powered-by');
   // Keep bursts from the notifier separate from App logins and polling.
   app.post('/api/beacon/taipei/:token',
+    (_req,res,next)=>{res.once('finish',()=>{if(res.statusCode<400)invalidateReport();});next();},
     quota(60000, 240),
     express.json({ limit: '16kb' }), beaconReceiver(withDispatchTransaction));
 
@@ -61,6 +65,9 @@ export function createApp() {
   const general = quota(15 * 60000, 3000);
   const sensorStatus = quota(60000, 120);
   app.use('/api', (req, res, next) => {
+    if(!['GET','HEAD','OPTIONS'].includes(req.method)&&/^\/(web\/tasks|web\/repairs|web\/emergencies|emergencies|repairs|tasks|operations|work-times|sensors|sensor-demo|beacon)/.test(req.path)){
+      res.once('finish',()=>{if(res.statusCode<400)invalidateReport();});
+    }
     const statusRead = (req.method === 'GET' || req.method === 'HEAD') &&
       /^\/sensors\/[^/]+\/?$/i.test(req.path);
     return (statusRead ? sensorStatus : general)(req, res, next);
@@ -69,7 +76,7 @@ export function createApp() {
   app.get('/api/health', async (_req, res, next) => {
     try {
       const result = await healthCheck();
-      res.json({ status: 'ok', database: result });
+      res.json({ status: 'ok', database: result,commit:process.env.RENDER_GIT_COMMIT||'local' });
     } catch (err) {
       next(err);
     }
@@ -81,6 +88,7 @@ export function createApp() {
   app.use('/api/operations',createOperationsRouter());
   app.use('/api', systemRouter);
   app.use('/api/web/maintenance', createMaintenanceRouter());
+  app.get('/api/today-dispatch/:kind',requireSession,listToday);
   app.use('/api', usersRouter);
   app.use('/api', tasksRouter);
   app.use('/api', repairsRouter);
@@ -105,6 +113,7 @@ export function createApp() {
 
   // 統一錯誤處理：對外只回通用訊息，細節留在伺服器日誌
   app.use((err, _req, res, _next) => {
+    if (err?.status === 403) return res.status(403).json({message:err.message});
     if (err?.status === 409) return res.status(409).json({ error: 'task_conflict', message: err.message });
     if (err?.type === 'entity.too.large') return res.status(413).json({message:'檔案過大，請縮小照片或分批匯入表單。'});
     if (err?.type === 'entity.parse.failed') {
