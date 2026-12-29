@@ -367,6 +367,7 @@ try {
   const {taipeiDateKey}=await import('../src/taskDates.js');
   const date=taipeiDateKey(), handoff={todayDispatch:true,date,baseVersion:100,account:101};
   for(const o of [{...order,id:'qa-today',mobileDispatchDate:date,formData:{secret:1}},
+    {...order,id:'qa-future',mobileDispatchDate:undefined,mobileDispatchedAt:Date.now()},
     {...order,id:'qa-other-site',mobileDispatchDate:date,propertyId:other.id}]){
     await query('INSERT INTO work_orders VALUES($1,$2,1)',[o.id,JSON.stringify(o)]);
   }
@@ -374,6 +375,7 @@ try {
   assert.deepEqual(list.tasks.map(t=>t.id),['qa-today']);
   assert.ok(!JSON.stringify(list).includes('secret'));
   assert.ok(!list.candidates.some(p=>p.account===103));
+  await call('tasks/qa-future/transfer',handoff,409);
   await call('tasks/qa-other-site/transfer',handoff,403);
   await call('tasks/qa-today/transfer',{...handoff,date:'2000-01-01'},409);
   await call('tasks/qa-today/transfer',handoff);

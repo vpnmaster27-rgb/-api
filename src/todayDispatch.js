@@ -15,7 +15,9 @@ function summary(kind,p,date) {
   if (p.sensorTest && (!p.sensorVisible || !sensor || sensor.phase==='idle')) return;
   const maintenance = kind==='maintenance';
   const stamp = maintenance ? p.mobileDispatchedAt : sensor ? sensor.startedAt : p.dispatchedAt ?? p.createdAt;
-  if (taipeiDateKey(maintenance ? p.mobileDispatchDate : stamp)!==date) return;
+  // taipeiDateKey(undefined) defaults to now. A missing stamp means not dispatched.
+  const dispatched=maintenance ? p.mobileDispatchDate : stamp;
+  if (!dispatched || taipeiDateKey(dispatched)!==date) return;
   const status = sensor?.phase==='review' ? 'review' :
     p.status==='done'||sensor?.phase==='done' ? 'done' : p.mobileStatus ||
       (p.status==='pending'&&!p.technicianId?'unassigned':p.status==='progress'?'todo':p.status);
