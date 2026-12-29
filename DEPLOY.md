@@ -44,4 +44,4 @@ Render 靜態網站以儲存庫根目錄執行 `npm run build`，發布目錄為
 
 ## 主管今日派出
 
-GET /api/today-dispatch/:kind 使用 App Bearer 憑證，kind 可選 maintenance、repair、emergency。依台灣日期、派駐和職類回傳工單摘要與出勤人員。保養用派出日，叫修與一般異常用送達後台時間，烽火台用本輪第一次異常時間。已完成和待覆核僅可檢視。改派沿用原模組的 POST transfer，加上 todayDispatch=true、清單 date、目標 account 及工單 baseVersion（保養）或 revision（叫修、異常）。收到 409 時先重整。
+GET /api/today-dispatch/:kind 使用 App Bearer 憑證，kind 可選 maintenance、repair、emergency。依台灣日期、派駐和職類回傳工單摘要與出勤人員。保養依排程日（台灣時間）列出，前一晚提前發送、改派、接取均不改變歸屬日期。沒有排程日的舊單才用實際派出日。未到發送時段的排程僅供查看，叫修與一般異常用送達後台時間，烽火台用本輪第一次異常時間。已完成和待覆核僅可檢視。改派沿用原模組的 POST transfer，加上 todayDispatch=true、清單 date、目標 account 及工單 baseVersion（保養）或 revision（叫修、異常）。收到 409 時先重整。

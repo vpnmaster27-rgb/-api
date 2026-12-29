@@ -54,7 +54,7 @@ test('fixed slots release their windows once, including the next morning, and mi
 
 test('old Apps preserve configured time; invalid times fail and dispatched tasks cannot be rescheduled',async()=>{
   const source=fs.readFileSync(new URL('../src/routes/tasks.js',import.meta.url),'utf8').replace(/^import .*;\r?\n/gm,'').replaceAll('export ','')+'\nglobalThis.upsert=upsertTask;';
-  const context=vm.createContext({Router:()=>({get(){},post(){},put(){}}),requireSession(){},taskDeadlineAt:()=>1,
+  const context=vm.createContext({Router:()=>({get(){},post(){},put(){}}),json:()=>()=>{},requireSession(){},taskDeadlineAt:()=>1,
     validDispatchTime,DEFAULT_DISPATCH_TIME,persistTaskAssets:async(_conn,task)=>task,Date,Map,JSON,String,Number});
   vm.runInContext(source,context);
   let task={id:'test',dispatchTime:'11:44',status:'pending'};

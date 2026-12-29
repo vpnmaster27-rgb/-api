@@ -3,7 +3,7 @@ import { withDb } from './db.js';
 import { readCache } from './readCache.js';
 import { repairError } from './repairTasks.js';
 import { canAccessRole } from './roleAccess.js';
-import { taipeiDateKey } from './taskDates.js';
+import { taipeiDateKey, validDispatchTime } from './taskDates.js';
 
 const sources = new Map([['maintenance','work_orders'],['repair','repair_tasks'],['emergency','emergency_tasks']]);
 function authorize(user) {
@@ -14,20 +14,31 @@ function summary(kind,p,date) {
   const sensor = p.sensorTest ? p.sensorCase : null;
   if (p.sensorTest && (!p.sensorVisible || !sensor || sensor.phase==='idle')) return;
   const maintenance = kind==='maintenance';
-  const stamp = maintenance ? p.mobileDispatchedAt : sensor ? sensor.startedAt : p.dispatchedAt ?? p.createdAt;
-  // taipeiDateKey(undefined) defaults to now. A missing stamp means not dispatched.
-  const dispatched=maintenance ? p.mobileDispatchDate : stamp;
-  if (!dispatched || taipeiDateKey(dispatched)!==date) return;
+  // 08:00 work is released at 18:00 on the previous day. Group by the
+  // work calendar, including after a handoff, never by an edit or claim time.
+  // Pass null explicitly: taipeiDateKey(undefined) means now.
+  const released = taipeiDateKey(p.mobileDispatchDate ?? null);
+  const stamp = sensor ? sensor.startedAt : p.dispatchedAt ?? p.createdAt;
+  const day = maintenance
+    ? taipeiDateKey(p.startAt ?? null) || taipeiDateKey(p.startDate ?? null)
+      || taipeiDateKey(p.autoAssignment?.scheduledDate ?? null) || released
+    : taipeiDateKey(stamp ?? null);
+  if (day!==date) return;
+  const preview = maintenance && (!released || released>date);
+  const at = maintenance
+    ? (validDispatchTime(p.dispatchTime) ? Date.parse(date+'T'+p.dispatchTime+':00+08:00') : null)
+    : new Date(stamp).getTime();
   const status = sensor?.phase==='review' ? 'review' :
     p.status==='done'||sensor?.phase==='done' ? 'done' : p.mobileStatus ||
       (p.status==='pending'&&!p.technicianId?'unassigned':p.status==='progress'?'todo':p.status);
   return {
     id:p.id, title:p.title || p.name || p.item || String(p.id), status,
-    at:stamp && taipeiDateKey(stamp)===date ? new Date(stamp).getTime() : null,
+    at,
     building:p.propertyName || p.property || p.building || '', site:siteOf(p)||'p7',
-    account:p.assignedAccount ?? p.assignedToId ?? null, assignedTo:p.assignedTo || p.technicianName || '',
+    account:preview ? null : p.assignedAccount ?? p.assignedToId ?? null,
+    assignedTo:preview ? '' : p.assignedTo || p.technicianName || '',
     revision:p.revision, baseVersion:Number(p.lastModifiedAt||0),
-    canTransfer:['unassigned','pending','todo','waiting_upload','uploaded','parts','vendor'].includes(status)
+    canTransfer:!preview && ['unassigned','pending','todo','waiting_upload','uploaded','parts','vendor'].includes(status)
   };
 }
 

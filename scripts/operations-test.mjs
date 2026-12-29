@@ -366,21 +366,40 @@ try {
   await db.exec("UPDATE users SET supervisor=true WHERE account=101; UPDATE users SET role='機電' WHERE account=102");
   const {taipeiDateKey}=await import('../src/taskDates.js');
   const date=taipeiDateKey(), handoff={todayDispatch:true,date,baseVersion:100,account:101};
-  for(const o of [{...order,id:'qa-today',mobileDispatchDate:date,formData:{secret:1}},
-    {...order,id:'qa-future',mobileDispatchDate:undefined,mobileDispatchedAt:Date.now()},
+  const midnight=Date.parse(date+'T00:00:00+08:00');
+  const early={...order,startAt:midnight+9*3600000,dispatchTime:'08:00',
+    mobileDispatchDate:taipeiDateKey(midnight-1),mobileDispatchedAt:midnight-6*3600000};
+  for(const o of [{...early,id:'qa-today',formData:{secret:1},assignedBy:'主任',transferredAt:Date.now()},
+    {...early,id:'qa-unassigned',mobileStatus:'unassigned',status:'pending',assignmentSource:'automatic_supervisor'},
+    {...early,id:'qa-active',mobileStatus:'waiting_upload',acceptedAt:Date.now()},
+    {...early,id:'qa-preview',mobileDispatchDate:undefined,mobileDispatchedAt:undefined,autoAssignment:{preview:true}},
+    {...order,id:'qa-undated',startAt:undefined,mobileDispatchDate:undefined,mobileDispatchedAt:Date.now()},
+    {...order,id:'qa-future',startAt:midnight+86400000,mobileDispatchDate:date},
+    {...order,id:'qa-old',startAt:midnight-1,mobileDispatchDate:date},
     {...order,id:'qa-other-site',mobileDispatchDate:date,propertyId:other.id}]){
     await query('INSERT INTO work_orders VALUES($1,$2,1)',[o.id,JSON.stringify(o)]);
   }
   const list=await call('today-dispatch/maintenance');
-  assert.deepEqual(list.tasks.map(t=>t.id),['qa-today']);
+  assert.deepEqual(list.tasks.map(t=>t.id).sort(),['qa-active','qa-order','qa-preview','qa-today','qa-unassigned']);
+  const byId=id=>list.tasks.find(t=>t.id===id);
+  assert.equal(byId('qa-today').at,midnight+8*3600000);
+  for(const id of ['qa-today','qa-active','qa-unassigned'])assert.equal(byId(id).canTransfer,true);
+  assert.equal(byId('qa-order').canTransfer,false); // completed earlier in this test
+  assert.equal(byId('qa-preview').canTransfer,false);
+  assert.equal(byId('qa-preview').account,null);
   assert.ok(!JSON.stringify(list).includes('secret'));
   assert.ok(!list.candidates.some(p=>p.account===103));
   await call('tasks/qa-future/transfer',handoff,409);
+  await call('tasks/qa-old/transfer',handoff,409);
+  await call('tasks/qa-undated/transfer',handoff,409);
+  await call('tasks/qa-preview/transfer',handoff,409);
   await call('tasks/qa-other-site/transfer',handoff,403);
   await call('tasks/qa-today/transfer',{...handoff,date:'2000-01-01'},409);
   await call('tasks/qa-today/transfer',handoff);
   await call('tasks/qa-today/transfer',handoff,409);
-  assert.equal((await call('today-dispatch/maintenance')).tasks[0].account,101);
+  const reassigned=(await call('today-dispatch/maintenance')).tasks.filter(t=>t.id==='qa-today');
+  assert.equal(reassigned.length,1);
+  assert.equal(reassigned[0].account,101);
   const rid='repair-web-'+randomUUID();
   await call('web/repairs',{...webBody,id:rid},201);
   const repairs=(await call('today-dispatch/repair')).tasks;
