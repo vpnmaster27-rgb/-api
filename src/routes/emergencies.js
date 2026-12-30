@@ -14,11 +14,11 @@ import {readCache} from '../readCache.js';
 
 export const emergenciesRouter=Router();
 emergenciesRouter.use('/emergencies',requireSession);
-// The existing Web management interface operates as the system administrator.
+// Web operators use their authenticated identity with management rights.
 // App endpoints keep their employee sessions and ownership checks.
 emergenciesRouter.use('/web/emergencies',(req,_res,next)=>{
   req.webAdministrator=true;
-  req.authUser={username:WEB_OPERATOR,supervisor:true,account:null};
+  req.authUser={username:req.webUser?.username||WEB_OPERATOR,supervisor:true,account:req.webUser?.account??null};
   next();
 });
 const run=fn=>async(req,res,next)=>{try{await fn(req,res);}catch(error){if(error.status)res.status(error.status).json({message:error.message});else next(error);}};

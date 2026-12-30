@@ -26,7 +26,7 @@ window.EmergencyPanel={mount(main,{apiBase,renderBeaconReports}){
       </article>`).join('')}</section>`;
   }
   async function call(path,body){
-    const response=await fetch(apiBase+path,{method:body?'POST':'GET',cache:'no-store',signal:AbortSignal.timeout(20000),
+    const response=await window.DispatchAccess.request(apiBase+path,{method:body?'POST':'GET',cache:'no-store',signal:AbortSignal.timeout(20000),
       headers:{'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});
     const result=await response.json();
     if(!response.ok)throw Error(result.message||'無法取得緊急案件');

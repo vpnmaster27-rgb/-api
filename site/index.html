@@ -6,6 +6,9 @@
       if (location.protocol === 'file:' && !window.DISPATCH_API_BASE) {
         location.replace('http://127.0.0.1:3001/index.html' + location.search + location.hash);
       }
+      if (location.origin === 'http://127.0.0.1:3002' && !window.DISPATCH_API_BASE) {
+        window.DISPATCH_API_BASE = location.origin;
+      }
       if (location.origin === 'http://127.0.0.1:3001' && !window.DISPATCH_API_BASE) {
         window.DISPATCH_API_BASE = 'http://127.0.0.1:3000';
       }
@@ -27,6 +30,7 @@
     <link rel="stylesheet" href="./operations.css">
     <script src="./operations.js" defer></script>
     <script src="./maintenance-master.js" defer></script>
+    <script src="./web-access.js" defer></script>
     <script src="./app.js" defer></script>
   </body>
 </html>

@@ -37,6 +37,11 @@ for (const file of [
 await db.exec(
   "ALTER TABLE mechanical_work_orders DISABLE TRIGGER initialize_emergency_dispatch; ALTER TABLE users ADD COLUMN role text, ADD COLUMN is_present boolean DEFAULT true, ADD COLUMN must_change_password boolean DEFAULT false; INSERT INTO users(account,username,password,supervisor) VALUES(101,'主任','test',true),(102,'人員','test',false),(103,'主管','test',true); UPDATE users SET role='管理員' WHERE account=101"
 );
+await db.exec('CREATE SCHEMA IF NOT EXISTS dispatch_private');
+await db.exec(await readFile(new URL('../sql/group-permissions.sql',import.meta.url),'utf8'));
+await db.exec(`INSERT INTO dispatch_private.group_permissions(group_label,sort_order,can_app,can_web)
+  VALUES('總管理員',1,true,true),('主任',2,true,true),('機電工程師',3,true,false);
+  UPDATE users SET group_label=CASE account WHEN 101 THEN '總管理員' WHEN 103 THEN '主任' ELSE '機電工程師' END`);
 const { createApp } = await import('../src/app.js');
 const server = createApp().listen(0, '127.0.0.1');
 await new Promise((resolve) => server.once('listening', resolve));
@@ -279,7 +284,7 @@ try {
   assert.deepEqual(accepted.rejections,[]);
   const version=accepted.acknowledgements[0].lastModifiedAt;
   assert.ok(version>100);
-  const stale=await fetch(base+'/api/web/tasks/'+order.id,{method:'PUT',headers:{'Content-Type':'application/json'},
+  const stale=await fetch(base+'/api/web/tasks/'+order.id,{method:'PUT',headers:{'Content-Type':'application/json',Authorization:'Bearer '+adminToken},
     body:JSON.stringify({...order,baseVersion:100,clientModifiedAt:Date.now()+100000000})});
   assert.equal(stale.status,409);
   const transfer='tasks/'+order.id+'/transfer';
@@ -302,7 +307,7 @@ try {
   };
   await fill('v1','初次');await fill('v1','修改');await fill('v1','修改');
   const template=(await call('web/maintenance/routines')).find(t=>t.id===tid);
-  const renamed=await fetch(base+'/api/web/maintenance/routines/'+tid,{method:'PATCH',headers:{'Content-Type':'application/json'},
+  const renamed=await fetch(base+'/api/web/maintenance/routines/'+tid,{method:'PATCH',headers:{'Content-Type':'application/json',Authorization:'Bearer '+adminToken},
     body:JSON.stringify({...template,name:'保養改名',formVersion:'v1'})});
   assert.equal(renamed.status,200,await renamed.text());
   assert.equal((await call('tasks/app')).tasks[0].routineForm.version,'v1');
@@ -312,7 +317,7 @@ try {
   assert.deepEqual(timeline.slice(-3).map(e=>e.text.split('：').pop()),['首次填答','重新填答','補作答']);
   const changes=await ops('history/maintenance/'+order.id);
   assert.deepEqual(changes.events.filter(e=>e.action.endsWith('答')).map(e=>e.action),['首次填答','重新填答','補作答']);
-  const first=await fetch(base+'/api/web/tasks/'+order.id,{method:'PUT',headers:{'Content-Type':'application/json'},
+  const first=await fetch(base+'/api/web/tasks/'+order.id,{method:'PUT',headers:{'Content-Type':'application/json',Authorization:'Bearer '+adminToken},
     body:JSON.stringify({...moved,baseVersion:moved.lastModifiedAt,notes:'先送達',clientModifiedAt:1})});
   assert.equal(first.status,200);
   const newer=(await first.json()).task;
@@ -357,7 +362,7 @@ try {
   assert.equal(imported.find(f=>f.template_id===another).questions[0].label,'原題');
   assert.equal((await call('tasks/app')).tasks.find(x=>x.id===order.id).routineForm.version,'v2');
   await call('password/change',{password:'test',confirmation:'test'},400);
-  await db.exec("INSERT INTO users(account,username,password) VALUES(999001,'測試改密碼','temp')");
+  await db.exec("INSERT INTO users(account,username,password,group_label) VALUES(999001,'測試改密碼','temp','機電工程師')");
   token=(await call('login',{account:999001,password:'temp'})).token;
   await call('password/change',{password:'999001',confirmation:'999001'},400);
   assert.ok((await call('password/change',{password:'next',confirmation:'next'})).token);

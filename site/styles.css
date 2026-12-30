@@ -1085,3 +1085,29 @@ select { max-width: 100%; }
   font-weight: 700;
 }
 table.data .duration-total th { position: static; color: var(--text); cursor: default; }
+
+/* Website identity and platform permissions */
+.web-signin { display:grid; place-items:center; min-height:100vh; height:100dvh; min-height:0; overflow:auto; padding:24px 16px; background:radial-gradient(ellipse at 20% 15%,var(--primary-soft,#f9e8e6),transparent 60%),var(--bg,#f6f6f6); }
+.access-card { background:var(--surface,#fff); width:min(410px,100%); border-radius:20px; padding:clamp(22px,5vw,36px); border:1px solid var(--border,#ddd); box-shadow:0 12px 45px #3b1c1812; }
+.access-card header { display:flex; align-items:center; gap:12px; font-size:18px; letter-spacing:.08em; }
+.access-card header span { display:grid; place-items:center; background:var(--primary,#b62322); color:white; width:42px; height:42px; border-radius:13px; font-weight:700; }
+.access-card h1 { margin:28px 0 18px; font-size:22px; }
+.access-card label { display:grid; gap:7px; font-size:14px; font-weight:600; margin-bottom:16px; }
+.access-card input,.access-matrix input:not([type=checkbox]) { background:var(--surface,#fff); color:inherit; font:inherit; border:1px solid var(--border,#ddd); padding:12px; border-radius:10px; width:100%; min-width:0; font-size:16px; font-weight:400; }
+.access-card .btn { width:100%; min-height:46px; margin-top:10px; }
+.access-card [role=alert] { color:#bc2828; font-size:14px; }
+.access-matrix { min-width:0; }
+.access-matrix h2 { font-size:20px; margin:0 0 8px; }
+.access-matrix p,.access-matrix [role=status] { margin:6px 0; font-size:14px; color:var(--text-muted); }
+.access-matrix .table-wrap { margin-top:18px; overflow:auto; }
+.access-matrix .data { min-width:590px; }
+.access-matrix .data tr>:not(:first-child) { text-align:center; }
+.access-matrix .data tr>:first-child { position:sticky; left:0; background:var(--surface,#fff); width:175px; }
+.access-matrix input[type=checkbox] { width:21px; height:21px; accent-color:var(--primary,#ae2020); cursor:pointer; vertical-align:middle; }
+.access-matrix input:disabled { cursor:default; }
+.access-matrix footer { padding-top:18px; display:flex; justify-content:flex-end; flex-wrap:wrap; gap:10px; }
+@media(max-width:540px) {
+  .access-matrix .data tr>:first-child { width:120px; }
+  .access-matrix footer .btn { padding:9px; font-size:14px; }
+  #site-logout { min-height:38px; padding:8px; }
+}

@@ -10,6 +10,7 @@ export async function createAccount(conn,operator,body){
   if(!/^\d+$/.test(account)||!Number.isSafeInteger(Number(account))||Number(account)>2147483647)fail(400,'員編請填寫有效的數字');
   if(!username||username.length>64)fail(400,'姓名必填，最多64個字');
   if(!title||title.length>64)fail(400,'職稱必填，最多64個字');
+  if(title==='資訊人員'&&operator.group_label?.trim()!=='資訊人員')fail(403,'僅資訊人員可建立具有權限設定資格的帳號');
   if(!ACCOUNT_ROLES.includes(role))fail(400,'請選擇組別：管理員、機電、清潔或保全');
   const [saved]=await conn.query(`INSERT INTO public.users(account,username,password,group_label,role,supervisor,can_create_accounts,must_change_password)
     VALUES($1,$2,$3,$4,$5,false,false,true)

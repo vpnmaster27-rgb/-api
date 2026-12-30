@@ -7,7 +7,8 @@ import { directory, saveEntry } from '../operations.js';
 import { report } from '../operationsReport.js';
 import { ownsRepair, repairError as fail } from '../repairTasks.js';
 
-const manage = (req) => req.authAccess?.isAdmin || req.authUser.supervisor === true;
+const manage = req => Boolean(req.webUser) || req.authAccess?.isAdmin || req.authUser.supervisor === true;
+const editMaster = req => req.webUser ? ['資訊人員','總管理員','維管中樞管理員'].includes(req.webUser.group_label?.trim()) : req.authAccess.isAdmin;
 async function readable(c, req, kind, id) {
   if (manage(req)) return;
   if (kind !== 'repair') fail(403, '僅限主管查閱');
@@ -195,7 +196,7 @@ export function createOperationsRouter(read = withDb, write = withDispatchTransa
   r.get(
     '/master',
     run(async (req, res) => {
-      const admin = req.authAccess.isAdmin;
+      const admin = editMaster(req);
       const data = await read((c) => directory(c, admin));
       res.json(
         admin ? { ...data, editable: true } : { facilities: data.facilities, assets: data.assets, editable: false }
@@ -205,7 +206,7 @@ export function createOperationsRouter(read = withDb, write = withDispatchTransa
   r.post(
     '/master/:section',
     run(async (req, res) => {
-      if (!req.authAccess.isAdmin) fail(403, '只有管理員能修改主檔');
+      if (!editMaster(req)) fail(403, '只有管理員能修改主檔');
       await write((c) => saveEntry(c, req.params.section, req.body));
       res.json({ ok: true });
     })

@@ -1,12 +1,22 @@
 /* ==========================================================================
    維管中樞｜物業維修派工平台 應用程式
-   純前端原型：以 localStorage 保存示範資料
+   登入成功後載入使用者可存取的資料
    ========================================================================== */
-(function () {
+if (!window.DispatchAccess) {
+  const root=document.getElementById('app');
+  root.className='web-signin';
+  root.innerHTML='<section class="access-card"><h1>登入元件載入失敗</h1><p>請重新整理頁面。</p></section>';
+  if (location.origin==='http://127.0.0.1:3001') {
+    root.querySelector('p').textContent='請關閉舊版 API 視窗，重新執行「啟動log的API.bat」後重新整理。';
+    fetch('http://127.0.0.1:3002/api/health',{signal:AbortSignal.timeout(5000)})
+      .then(res=>res.ok&&root.querySelector('section').insertAdjacentHTML('beforeend','<a class="btn btn-primary" href="http://127.0.0.1:3002/">開啟新版登入頁</a>')).catch(()=>{});
+  }
+} else window.DispatchAccess.start(function (viewer) {
   "use strict";
+  const fetch=window.DispatchAccess.request;
 
   /* ---------- 常數與列舉 ---------- */
-  const STORAGE_KEY = "dispatch-app-data-v3";
+  const STORAGE_KEY = "dispatch-app-data-v3-"+viewer.account;
   const ACTIVE_VIEW_KEY = "dispatch-active-view-v1";
   // 115 年 11、12 月機電保養成功單（由 52 週保養進度表 sheet2 匯入）
   const IMPORTED_ORDERS = window.WEEKLY_MAINTENANCE_ORDERS || [];
@@ -72,7 +82,7 @@
   // 人員名冊依伺服器台北時間及班表時段更新，至多30秒同步一次。
   const TECH_SYNC_HOUR = 9;
   // 上次同步結果快取在瀏覽器，讓非同步時段仍能看到名冊
-  const ROSTER_CACHE_KEY = "dispatch-roster-cache-v2";
+  const ROSTER_CACHE_KEY = "dispatch-roster-cache-v2-"+viewer.account;
   const rosterStatus = user => ({label:user.attendanceLabel||'待同步班表',
     cls:user.attendanceStatus==='working'?'badge-soft-blue':user.attendanceStatus==='off'?'badge-soft-red':'badge-ghost'});
   // 工單同步到後端後，Web 與 App 使用同一份 WorkOrders 資料。
@@ -278,7 +288,7 @@
       try { migrated = localStorage.getItem(TASK_MIGRATION_KEY) === "1"; } catch { /* 無 localStorage 時仍可讀取工單 */ }
       // Public hosting reads the shared database; new visitors must not re-import legacy seeds.
       const hosted = window.location.protocol !== "file:" && !["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname);
-      if (!migrated && !hosted && window.location.origin !== 'http://127.0.0.1:3001') {
+      if (!migrated && !hosted && !['http://127.0.0.1:3001','http://127.0.0.1:3002'].includes(window.location.origin)) {
         response = await fetch(`${TASK_API}/initialize`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -310,7 +320,7 @@
   }
 
   function taskRefreshBlocked() {
-    return document.visibilityState === "hidden" || !$("#main") || ["rules","operations","buildingMaster","routineOverview"].includes(state.view)
+    return document.visibilityState === "hidden" || !$("#main") || ["rules","operations","buildingMaster","routineOverview","permissions"].includes(state.view)
       || Boolean(document.querySelector(".modal-backdrop, .sheet-backdrop"))
       || Boolean(document.activeElement?.matches("input, textarea, select, [contenteditable='true']"));
   }
@@ -545,7 +555,7 @@
         : wo.technicianId ? "todo" : "unassigned";
       const payload = { ...wo, status: newStatus, mobileStatus,
         completedAt: newStatus === "done" ? time : null,
-        timeline: [...(wo.timeline || []), { time, text: `系統管理員：狀態更新為「${STATUS[newStatus].label}」` }],
+        timeline: [...(wo.timeline || []), { time, text: `${viewer.username}：狀態更新為「${STATUS[newStatus].label}」` }],
       };
       const response = await fetch(`${API_BASE}/api/web/tasks/${encodeURIComponent(woId)}`, {
         method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...sharedTask(payload), baseVersion:wo.lastModifiedAt||0 }),
@@ -653,13 +663,14 @@
     { id: "routineOverview", label: "例行任務總覽", ico: "🛠️" },
     { id: "reports", label: "報表", ico: "📈" },
     { id: "rules", label: "自動化規則", ico: "⚙️" },
+    ...(viewer.permissions.settings?[{ id: "permissions", label: "權限設定", ico: "🔐" }]:[]),
   ];
   const VIEW_TITLES = {
     emergencies: "緊急異常任務",
     dashboard: "營運總覽", workorders: "工單管理", kanban: "派工看板",
     schedule: "維修行事曆", technicians: "人員名冊",
     reports: "報表分析", rules: "自動化規則",
-    operations: "營運管理", buildingMaster: "大樓主檔", routineOverview: "例行任務總覽",
+    permissions:"權限設定", operations: "營運管理", buildingMaster: "大樓主檔", routineOverview: "例行任務總覽",
   };
 
   function navigate(view, selectedWO = null) {
@@ -691,6 +702,7 @@
       schedule: renderSchedule,
       technicians: renderTechnicians,
       reports: renderReports,
+      permissions: () => viewer.permissions.settings&&window.DispatchAccess.matrix($("#main")),
       operations: () => window.Operations.mount($("#main"),API_BASE),
       buildingMaster: () => window.MaintenanceMaster.mount($("#main"), API_BASE, "catalog"),
       routineOverview: () => window.MaintenanceMaster.mount($("#main"), API_BASE, "routines", (facility, forms) => {
@@ -746,12 +758,13 @@
         </div>
         <div class="header-actions">
           <div class="user-chip">
-            <div class="user-avatar">管</div>
+            <div class="user-avatar" title="${escapeHtml(viewer.username)}">${escapeHtml(viewer.username.slice(0,1))}</div>
             <div class="user-meta">
-              <div class="name">系統管理員</div>
-              <div class="role">派工調度中心</div>
+              <div class="name">${escapeHtml(viewer.username)}</div>
+              <div class="role">${escapeHtml(viewer.group)}</div>
             </div>
           </div>
+          <button type="button" id="site-logout" class="btn btn-sm">登出</button>
         </div>
       </header>
       <main class="main" id="main"></main>
@@ -765,6 +778,7 @@
       <button class="fab" id="fab-new" aria-label="新增叫修案件"><span>＋</span><span class="fab-label">叫修</span></button>
     `;
 
+    $("#site-logout").onclick=window.DispatchAccess.logout;
     $$(".nav-item", app).forEach((item) => {
       item.addEventListener("click", () => navigate(item.dataset.view));
     });
@@ -2913,7 +2927,7 @@
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") void refreshSharedTasksInBackground();
   });
-})();
+});
 
 
 

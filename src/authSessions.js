@@ -11,10 +11,14 @@ export async function issueSession(user, connection = null) {
   return { ...publicUser(user), token };
 }
 export async function requireSession(req, res, next) {
+  if(req.authUser?.token_hash)return next();
   try {
     const token = req.get('Authorization')?.replace(/^Bearer /, '');
     if (!token) return res.status(401).json({ message: '請重新登入' });
-    const [user] = await withDb(c => c.query(`SELECT u.*, s.token_hash, s.created_at AS session_created_at FROM public.app_sessions s JOIN public.users u ON u.id=s.user_id
+    const [user] = await withDb(c => c.query(`SELECT u.*, s.token_hash, s.created_at AS session_created_at,
+      p.can_settings,p.can_web,p.can_app,p.can_beacon
+      FROM public.app_sessions s JOIN public.users u ON u.id=s.user_id
+      LEFT JOIN dispatch_private.group_permissions p ON p.group_label=btrim(u.group_label)
       WHERE s.token_hash=$1`, [tokenHash(token)]));
     // Sessions persist until explicit logout, password change, or account removal.
     if (!user) return res.status(401).json({ message: '登入資格已失效，請重新登入' });

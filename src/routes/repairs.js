@@ -64,7 +64,7 @@ const webRepairSummary=({id,title,assignedTo,building,facilityId,status,createdA
 repairsRouter.post('/web/repairs',run(async(req,res)=>{
   if(!/^repair-web-[\da-f-]{36}$/i.test(req.body?.id)||!req.body?.facilityId)repairError(400,'請確認建物與叫修編號');
   const task=await withDispatchTransaction(c=>insertRepair(c,{...req.body,operationAt:null},
-    {web:true,supervisor:true,username:'系統管理員'}));
+    {web:true,supervisor:true,username:req.webUser?.username||'系統管理員',account:req.webUser?.account}));
   res.status(201).json({task:webRepairSummary(task)});
 }));
 repairsRouter.get('/web/repairs',run(async(req,res)=>{

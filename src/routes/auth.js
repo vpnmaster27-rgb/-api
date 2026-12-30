@@ -1,3 +1,4 @@
+import {permissions} from './access.js';
 import { Router } from 'express';
 import { withDb, withDispatchTransaction } from '../db.js';
 import { issueSession, requireSession, publicUser } from '../authSessions.js';
@@ -42,7 +43,7 @@ authRouter.post('/register', requireSession, createAccountHandler);
  * POST /api/login
  * body: { account, password }
  */
-authRouter.post('/login', async (req, res, next) => {
+async function login(req,res,next,platform) {
   try {
     const { account, password } = req.body ?? {};
     const problem = validateCredentials(account, password);
@@ -53,8 +54,8 @@ authRouter.post('/login', async (req, res, next) => {
     const accountNumber = Number(String(account).trim());
 
     const rows = await withDb((conn) => conn.query(
-      `SELECT *
-       FROM public.users WHERE account = $1`,
+      `SELECT u.*,p.can_settings,p.can_web,p.can_app,p.can_beacon
+       FROM public.users u LEFT JOIN dispatch_private.group_permissions p ON p.group_label=btrim(u.group_label) WHERE u.account = $1`,
       [accountNumber],
     ));
 
@@ -65,11 +66,15 @@ authRouter.post('/login', async (req, res, next) => {
       return res.status(401).json({ error: 'invalid_credentials', message: '帳號或密碼錯誤' });
     }
 
-    return res.status(200).json(await issueSession(user));
+    const access=permissions(user);
+    if(!access[platform])return res.status(403).json({error:'access_denied',message:platform==='web'?'此職稱沒有維管中樞平台權限。':'此職稱沒有派工 App 權限。'});
+    res.set('Cache-Control','no-store').json({...await issueSession(user),permissions:access});
   } catch (err) {
     return next(err);
   }
-});
+}
+authRouter.post('/login',(req,res,next)=>login(req,res,next,'app'));
+authRouter.post('/web/login',(req,res,next)=>login(req,res,next,'web'));
 
 authRouter.post('/session/resume', requireSession, async (req, res, next) => {
   try {

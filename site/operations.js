@@ -1,6 +1,5 @@
 (() => {
-  let token = '',
-    root,
+  let root,
     base,
     data,
     report,
@@ -57,9 +56,9 @@
   const table = (head, rows) =>
     `<div class="ops-table"><table><thead><tr>${head.map((h) => '<th>' + h + '</th>').join('')}</tr></thead><tbody>${rows.map((row) => '<tr>' + row.map((cell) => '<td>' + cell + '</td>').join('') + '</tr>').join('')}</tbody></table>${rows.length ? '' : '<p>這個範圍沒有資料</p>'}</div>`;
   async function api(path, body) {
-    const res = await fetch(base + '/api/' + path, {
+    const res = await window.DispatchAccess.request(base + '/api/' + path, {
       method: body ? 'POST' : 'GET',
-      headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
+      headers: { 'Content-Type': 'application/json' },
       cache: 'no-store',
       body: body ? JSON.stringify(body) : undefined,
     });
@@ -72,10 +71,7 @@
     if(res.status===429)throw Error('請求過於頻繁，請稍後再試。');
     const value = await res.json();
     if (!res.ok) {
-      if (res.status === 401) {
-        token = '';
-        login();
-      }
+
       throw Error(value.message || '無法讀取，請重新登入');
     }
     return value;
@@ -83,38 +79,6 @@
   const ops = (path, body) => api('operations/' + path, body);
   function error(e) {
     if (el('[role=alert]')) el('[role=alert]').textContent = e.message;
-  }
-  function login() {
-    generation++;
-    data = null;
-    editing = null;
-    report = null;
-    tab = 'report';
-    root.innerHTML =
-      '<section class="ops"><form class="ops-box"><h2>營運管理</h2><p>使用現有主管或管理員帳號查看跨案場資料。</p><label>帳號<input required name="account" inputmode="numeric"></label><label>密碼<input required type="password" name="password"></label><button>進入管理</button><div role="alert"></div></form></section>';
-    el('form').onsubmit = async (e) => {
-      e.preventDefault();
-      const form = e.currentTarget;
-      form.querySelector('button').disabled = true;
-      try {
-        // Check module availability before creating a persistent session on an older API.
-        await ops('sites');
-        const user = await api('login', Object.fromEntries(new FormData(form)));
-        token = user.token;
-        if (!user.supervisor && !user.isAdmin) {
-          await api('session/logout', {});
-          token = '';
-          throw Error('需使用主管或管理員帳號');
-        }
-        await load();
-      } catch (e) {
-        token = '';
-        login();
-        error(e);
-      } finally {
-        form.querySelector('button').disabled = false;
-      }
-    };
   }
   async function load() {
     const gen = ++generation;
@@ -128,17 +92,7 @@
       .map(([id, title]) => `<button data-tab="${id}">${title}</button>`)
       .join(
         ''
-      )}<button id="ops-out">登出管理</button></div><div role="alert"></div><div id="ops-panel"></div></section>`;
-    el('#ops-out').onclick = async () => {
-      try {
-        await api('session/logout', {});
-      } finally {
-        token = '';
-        data = null;
-        report = null;
-        login();
-      }
-    };
+      )}</div><div role="alert"></div><div id="ops-panel"></div></section>`;
     root.querySelectorAll('[data-tab]').forEach(
       (b) =>
         (b.onclick = () => {
@@ -487,12 +441,8 @@
       generation++;
       root = node;
       base = url;
-      if (token)
-        load().catch((e) => {
-          login();
-          error(e);
-        });
-      else login();
+      root.innerHTML='<section class="ops"><div role="alert">正在讀取營運管理…</div></section>';
+      load().catch(error);
     },
   };
 })();

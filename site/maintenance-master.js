@@ -39,7 +39,7 @@
   }
   function option(value,label) { return new Option(label,value); }
   async function request(base,path,options={}) {
-    const response=await fetch(base+'/api/web/maintenance/'+path,{cache:'no-store',signal:AbortSignal.timeout(65000),...options});
+    const response=await window.DispatchAccess.request(base+'/api/web/maintenance/'+path,{cache:'no-store',signal:AbortSignal.timeout(65000),...options});
     if(!response.ok) {
       const body=await response.json().catch(()=>({}));
       throw Object.assign(new Error(response.status===404?'API 找不到主檔端點，請確認已連到新版 API。':body.message||'無法讀取主檔（HTTP '+response.status+'）'),{errors:body.errors,status:response.status});
@@ -116,9 +116,15 @@
       if(view==='routines'){
         const file=el('input');file.type='file';file.accept='.xlsx';file.hidden=true;
         file.onchange=()=>{const book=file.files[0];file.value='';if(book)void importBook(book);};
-        const download=el('a','下載空白表格','btn');
-        download.href=base+'/api/web/maintenance/forms/template';
-        download.download='例行任務表單.xlsx';
+        const download=button('下載空白表格',async()=>{
+          download.disabled=true;
+          try{
+            const res=await window.DispatchAccess.request(base+'/api/web/maintenance/forms/template');
+            if(!res.ok)throw Error('無法下載空白表格');
+            const link=el('a');link.href=URL.createObjectURL(await res.blob());
+            link.download='例行任務表單.xlsx';link.click();setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+          }catch(e){status.textContent=e.message;}finally{download.disabled=false;}
+        });
         const upload=button('匯入表單',()=>file.click());
         upload.disabled=!routines.some(r=>r.facilityId===facility);
         toolbar.append(button('新增例行任務',()=>editRoutine(),true),download,file,upload,el('small','先建立本棟例行任務，再整批匯入。重複工項以新表單取代，其他工項保留。'));

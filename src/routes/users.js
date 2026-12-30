@@ -39,7 +39,7 @@ async function roster(req,res,next) {
       const rows = await conn.query(
         'SELECT id, account, username, group_label AS "group", role, supervisor, is_present FROM public.users ORDER BY id',
       );
-      const scope=req.authUser && await appScope(conn,req.authUser);
+      const scope=!req.webUser && req.authUser && await appScope(conn,req.authUser);
       return (rows ?? []).filter(row=>!scope||scope.member(row.account)).map((row) => ({
         id: Number(row.id),
         account: row.account == null ? null : Number(row.account),

@@ -11,7 +11,7 @@ export async function test(base, require) {
       if (
         url.startsWith('file:') ||
         url.startsWith(base + '/api/operations/') ||
-        url === base + '/api/login' || url === base+'/api/users' || url===base+'/api/tasks' || url===base+'/api/web/repairs' ||
+        url === base + '/api/web/login' || url === base + '/api/web/session' || url === base+'/api/users' || url===base+'/api/tasks' || url===base+'/api/web/repairs' ||
         url === base + '/api/session/logout'
       )
         return route.continue();
@@ -20,15 +20,13 @@ export async function test(base, require) {
     await page.addInitScript((url) => (window.DISPATCH_API_BASE = url), base);
     page.setDefaultTimeout(4500);
     await page.goto(new URL('../site/index.html', import.meta.url).href);
-    await page.locator('[data-view=operations]').click();
-    await page.route('**/api/operations/sites', route => route.fulfill({status:404, headers:{'Access-Control-Allow-Origin':'*'}, json:{}}), {times:1});
-    await page.fill('.ops [name=account]', '101');
-    await page.fill('.ops [name=password]', 'test');
-    await page.getByText('進入管理').click();
-    await page.getByText(/本機 API 尚未提供營運管理/).waitFor();
-    await page.fill('.ops [name=account]', '101');
-    await page.fill('.ops [name=password]', 'test');
-    await page.getByText('進入管理').click();
+    const enter=async id=>{
+      await page.fill('.access-card [name=account]',id);
+      await page.fill('.access-card [name=password]','test');
+      await page.click('.access-card button');
+      await page.locator('.nav-item[data-view=operations]').click();
+    };
+    await enter('101');
     await page.locator('[data-history]').first().waitFor().catch(async error=>{console.error(errors,(await page.locator('.ops').innerText()).slice(-320));throw error;});
     assert.doesNotMatch(await page.locator('#ops-result').innerText(), /到場/);
     assert.match(await page.locator('#ops-result').innerText(), /烽火台燈號持續/);
@@ -64,10 +62,9 @@ export async function test(base, require) {
     await page.locator('[data-history]').first().waitFor();
     const overflow = await page.evaluate(() => [document.documentElement.scrollWidth, innerWidth]);
     console.log('Web 1366 and 390px', overflow, errors);
-    await page.locator('#ops-out').click();
-    await page.fill('.ops [name=account]', '103');
-    await page.fill('.ops [name=password]', 'test');
-    await page.getByText('進入管理').click();
+    await page.locator('#site-logout').click();
+    await page.setViewportSize({width:1366,height:820});
+    await enter('103');
     await page.locator('[data-history]').first().waitFor();
     assert.equal(await page.locator('[data-tab]').count(), 1);
     await page.locator('[data-history]').first().click();

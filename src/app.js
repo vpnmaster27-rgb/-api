@@ -5,6 +5,7 @@ import express from 'express';
 import cors from 'cors';
 import { isIP } from 'node:net';
 import { ipKeyGenerator, rateLimit } from 'express-rate-limit';
+import { authorizePlatform,accessRouter } from './routes/access.js';
 import { authRouter } from './routes/auth.js';
 import { requireSession } from './authSessions.js';
 import { listToday } from './todayDispatch.js';
@@ -85,6 +86,7 @@ export function createApp() {
   // 技師名冊資料來源（只讀 public.users）與校時端點。
   // 前端會以伺服器時間判斷每日 09:00 的同步，因此排在登入／註冊用的嚴格限流之前，
   // 但仍受上方 /api 的整體限流保護。
+  app.use('/api',authorizePlatform,accessRouter);
   app.use('/api/operations',createOperationsRouter());
   app.use('/api', systemRouter);
   app.use('/api/web/maintenance', createMaintenanceRouter());

@@ -263,7 +263,7 @@ tasksRouter.post('/tasks/initialize', async (req, res, next) => {
         const exists = await conn.query('SELECT id FROM public.mechanical_work_orders WHERE maintenance_id = $1', [String(task.id)]);
         if (exists.length) continue;
         catalog ??= await loadAssetCatalog(conn);
-        await upsertTask(conn, task, catalog, undefined, { time, operator: WEB_OPERATOR });
+        await upsertTask(conn, task, catalog, undefined, { time, operator: req.webUser?.username||WEB_OPERATOR });
         imported += 1;
       }
       return { initialized: Number(current?.[0]?.task_count ?? 0) === 0, imported };
@@ -293,7 +293,7 @@ tasksRouter.post('/tasks/sync', async (req, res, next) => {
         try {
           const stored=await upsertTask(conn, markForToday(task),catalog,completions,{
             baseVersion:req.body?.baseVersions?.[String(task.id)],
-            time,operator:WEB_OPERATOR,expectedExisting:expectedExistingIds.has(String(task.id)),
+            time,operator:req.webUser?.username||WEB_OPERATOR,expectedExisting:expectedExistingIds.has(String(task.id)),
           });
           versions[String(task.id)]=stored.lastModifiedAt;
           saved++;
@@ -338,7 +338,7 @@ async function transferOrder(req,res,next) {
       const time = mutationTime(previous);
       assertLatestMutation(previous,req.body?.baseVersion);
       if(previous.status==='done'||previous.mobileStatus==='done')return {status:409,message:'已完成工單不可轉派'};
-      if(req.authUser){
+      if(req.authUser&&!req.webUser){
         const scope=await appScope(conn,req.authUser);
         const manageable=req.body.todayDispatch===true
           ? await checkToday(conn,'maintenance',previous,req.authUser,req.body)
@@ -386,7 +386,7 @@ async function updateOrder(req,res,next) {
     const time = mutationTime();
     const operator=req.authUser?.username||WEB_OPERATOR;
     const savedTask=await withDispatchTransaction((conn) => upsertTask(conn, dispatchedTask, undefined, completions,{
-      time,operator,expectedExisting:true,fromApp:!!req.authUser,user:req.authUser,baseVersion:req.body.baseVersion,
+      time,operator,expectedExisting:true,fromApp:!req.webUser&&!!req.authUser,user:req.webUser?undefined:req.authUser,baseVersion:req.body.baseVersion,
     }));
     if (completions.length) await syncCompletedTaskLogs();
     res.set('Cache-Control', 'no-store');

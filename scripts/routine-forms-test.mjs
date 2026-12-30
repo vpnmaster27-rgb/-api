@@ -20,7 +20,11 @@ const db=new PGlite();
 const wrap=client=>({query:async(s,p)=>(await client.query(s,p)).rows});
 const read=fn=>fn(wrap(db)),write=fn=>db.transaction(tx=>fn(wrap(tx)));
 const base='http://127.0.0.1:3000/api/';
-const get=async path=>(await fetch(base+path)).json();
+const get=async path=>{
+  const res=await fetch(base+path,{headers:{Authorization:'Bearer '+(process.env.OPS_WEB_TEST_TOKEN||'')}});
+  if(!res.ok)throw Error('請以有網站權限的測試帳號設定 OPS_WEB_TEST_TOKEN');
+  return res.json();
+};
 const [catalog,routines,{tasks}]=await Promise.all(['web/maintenance/catalog','web/maintenance/routines','tasks'].map(get));
 const task=routines.find(r=>r.name==='發電機保養'),site=task.facilityId;
 await db.exec('CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role; CREATE TABLE routine_templates(id uuid PRIMARY KEY); CREATE TABLE assets(id uuid,name text,facility_id text,active boolean);CREATE TABLE asset_spaces(id uuid,source_name text,display_name text,facility_id text); CREATE TABLE maintenance_master_changes(section text,record_id text,changed_fields text[]); CREATE TABLE mechanical_work_orders(maintenance_id text,maintenance_payload text,maintenance_updated_at bigint);');
@@ -34,14 +38,14 @@ function routeConn(client){
 // Keep the actual HTTP session/answer routes on the in-memory database.
 pool.query=(sql,args)=>db.query(sql,args);
 pool.connect=async()=>({query:pool.query,release(){}});
-await db.exec("CREATE TABLE users(id int,account int);INSERT INTO users VALUES(1,123);CREATE TABLE app_sessions(user_id int,token_hash text,created_at timestamptz)");
+await db.exec("CREATE SCHEMA IF NOT EXISTS dispatch_private;CREATE TABLE dispatch_private.group_permissions(group_label text,can_settings boolean,can_web boolean,can_app boolean,can_beacon boolean);CREATE TABLE users(id int,account int,group_label text);INSERT INTO users VALUES(1,123,'機電工程師');CREATE TABLE app_sessions(user_id int,token_hash text,created_at timestamptz)");
 await db.query("INSERT INTO app_sessions VALUES(1,$1,now())",[tokenHash('fixture')]);
 const app=express();
 app.use(express.json({limit:'2mb'}));
 app.use('/api',tasksRouter);
 app.get('/api/web/maintenance/catalog',(_,res)=>res.json(catalog));
 app.use('/api/web/maintenance',createMaintenanceRouter(fn=>read(c=>fn(routeConn(c))),fn=>write(c=>fn(routeConn(c)))));
-app.get('/',(_,res)=>res.send('<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel=stylesheet href=/styles.css><link rel=stylesheet href=/maintenance-master.css><main id="main"></main><script src=/maintenance-master.js></script><script>MaintenanceMaster.mount(document.querySelector("main"),"","routines")</script>'));
+app.get('/',(_,res)=>res.send('<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel=stylesheet href=/styles.css><link rel=stylesheet href=/maintenance-master.css><main id="main"></main><script src=/maintenance-master.js></script><script>window.DispatchAccess={request:window.fetch.bind(window)};MaintenanceMaster.mount(document.querySelector("main"),"","routines")</script>'));
 for(const file of ['maintenance-master.js','styles.css','maintenance-master.css'])app.get('/'+file,(_,res)=>res.sendFile(file,{root:'..'}));
 const server=app.listen(0,'127.0.0.1');
 const browser=await chromium.launch({executablePath:'C:/Program Files/Google/Chrome/Application/chrome.exe'});
