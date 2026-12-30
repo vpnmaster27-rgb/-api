@@ -26,7 +26,7 @@ try{
       startAt:Date.now()-12*86400000,status:'pending',mobileStatus:'todo',
       assignedAccount:Number(worker.account),assignedToId:Number(worker.account),assignedTo:worker.username,technicianName:worker.username,...extra};
     ids.push(task.id);
-    await query('INSERT INTO public.work_orders(id,payload,updated_at) VALUES($1,$2,$3)',[task.id,JSON.stringify(task),Date.now()]);
+    await query('INSERT INTO public.mechanical_work_orders(maintenance_id,maintenance_payload,maintenance_updated_at) VALUES($1,$2,$3)',[task.id,JSON.stringify(task),Date.now()]);
     return task;
   };
   const takeover=(task,session)=>request(`/tasks/${task.id}/takeover`,{expectedAssignee:String(worker.account)},session);
@@ -57,7 +57,7 @@ try{
   assert.equal((await query('SELECT status FROM public.task_work_times WHERE id=$1',[oldId]))[0].status,'transferred');
   const done=await request('/work-times/sync',{records:[{id:updated.timingId,taskId:active.id,account:115070,title:active.title,startedAt:updated.acceptedAt,completedAt:Date.now(),status:'done',revision:2}]});
   assert.equal(done.body.rejections.length,0,JSON.stringify(done.body));
-  const final=JSON.parse((await query('SELECT payload FROM public.work_orders WHERE id=$1',[active.id]))[0].payload);
+  const final=JSON.parse((await query('SELECT maintenance_payload AS payload FROM public.mechanical_work_orders WHERE maintenance_id=$1',[active.id]))[0].payload);
   assert.equal(final.status,'done');assert.equal(Number(final.assignedAccount),115070);
   rows=await query('SELECT * FROM public.task_work_times WHERE task_id=$1',[active.id]);
   assert.equal(rows.length,2);
@@ -71,7 +71,7 @@ try{
   assert.equal(sync.body.rejections.length,0,JSON.stringify(sync.body));
   console.log(`PASS ${process.env.TEST_API_BASE?'deployed':'local'}: pending and active supervisor takeover, authentication, overdue/completed guards, idempotency, original timing, completion, reports, legacy App compatibility`);
 }finally{
-  if(ids.length){await query('DELETE FROM public.task_work_times WHERE task_id=ANY($1::text[])',[ids]);await query('DELETE FROM public.work_orders WHERE id=ANY($1::text[])',[ids]);}
+  if(ids.length){await query('DELETE FROM public.task_work_times WHERE task_id=ANY($1::text[])',[ids]);await query('DELETE FROM public.mechanical_work_orders WHERE maintenance_id=ANY($1::text[])',[ids]);}
   for(const session of sessions)await query('DELETE FROM public.app_sessions WHERE token_hash=$1',[tokenHash(session.token)]);
   if(server)await new Promise(resolve=>server.close(resolve));
   await shutdown();

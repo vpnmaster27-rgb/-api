@@ -64,7 +64,7 @@ try {
 } finally {
   if(server)await new Promise(resolve=>server.close(resolve));
   await withDb(async c=>{
-    for(const id of ids){await c.query('DELETE FROM public.repair_tasks WHERE id=$1',[id]);await c.query('DELETE FROM public.task_work_times WHERE task_id=$1',[id]);}
+    for(const id of ids){await c.query('DELETE FROM public.mechanical_work_orders WHERE repair_id=$1',[id]);await c.query('DELETE FROM public.task_work_times WHERE task_id=$1',[id]);}
     for(const token of tokens)await c.query('DELETE FROM public.app_sessions WHERE token_hash=$1',[tokenHash(token)]);
   });
   await shutdown();

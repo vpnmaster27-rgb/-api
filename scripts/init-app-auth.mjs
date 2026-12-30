@@ -35,7 +35,7 @@ try {
     GREATEST(COALESCE((SELECT MAX(id) FROM public.users),1),nextval(pg_get_serial_sequence('public.users','id'))),true)`);
   // Baseline existing orders once; installing notifications must not replay old work.
   const today = new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
-  const existing = await client.query('SELECT id,payload FROM public.work_orders');
+  const existing = await client.query('SELECT id,maintenance_payload AS payload FROM public.mechanical_work_orders WHERE maintenance_id IS NOT NULL');
   for (const row of existing.rows) {
     let t; try { t=JSON.parse(row.payload); } catch { continue; }
     const ready=Boolean(t.mobileDispatchDate && t.mobileDispatchDate<=today);

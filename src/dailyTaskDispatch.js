@@ -9,7 +9,7 @@ export async function dispatchTasksForDate(dateKey = taipeiDateKey(), now = Date
     await returnAttendanceTasks(conn, dateKey);
     const assigned=await rotateScheduledTasks(conn, dateKey, true, undefined, {now});
     await reconcileDispatchedAttendance(conn, dateKey);
-    const rows = await conn.query('SELECT id, payload FROM public.work_orders');
+    const rows = await conn.query('SELECT id, maintenance_payload AS payload FROM public.mechanical_work_orders WHERE maintenance_id IS NOT NULL');
     let dispatched = assigned || 0;
     for (const row of rows ?? []) {
       let task;
@@ -22,7 +22,7 @@ export async function dispatchTasksForDate(dateKey = taipeiDateKey(), now = Date
       if((task.automationRuleId||task.cycle)&&task.autoAssignment?.preview!==false&&!task.assignedBy&&!task.transferredAt)continue;
       const updated = { ...task, dispatchTime:task.dispatchTime??DEFAULT_DISPATCH_TIME, mobileDispatchDate: dateKey, mobileDispatchedAt:now };
       await conn.query(
-        'UPDATE public.work_orders SET payload = $1, updated_at = $2 WHERE id = $3',
+        'UPDATE public.mechanical_work_orders SET maintenance_payload = $1, maintenance_updated_at = $2 WHERE maintenance_id = $3',
         [JSON.stringify(updated), Date.now(), String(row.id)],
       );
       dispatched += 1;

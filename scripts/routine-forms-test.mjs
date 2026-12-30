@@ -23,7 +23,7 @@ const base='http://127.0.0.1:3000/api/';
 const get=async path=>(await fetch(base+path)).json();
 const [catalog,routines,{tasks}]=await Promise.all(['web/maintenance/catalog','web/maintenance/routines','tasks'].map(get));
 const task=routines.find(r=>r.name==='發電機保養'),site=task.facilityId;
-await db.exec('CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role; CREATE TABLE routine_templates(id uuid PRIMARY KEY); CREATE TABLE assets(id uuid,name text,facility_id text,active boolean);CREATE TABLE asset_spaces(id uuid,source_name text,display_name text,facility_id text); CREATE TABLE maintenance_master_changes(section text,record_id text,changed_fields text[]); CREATE TABLE work_orders(id text,payload text,updated_at bigint);');
+await db.exec('CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role; CREATE TABLE routine_templates(id uuid PRIMARY KEY); CREATE TABLE assets(id uuid,name text,facility_id text,active boolean);CREATE TABLE asset_spaces(id uuid,source_name text,display_name text,facility_id text); CREATE TABLE maintenance_master_changes(section text,record_id text,changed_fields text[]); CREATE TABLE mechanical_work_orders(maintenance_id text,maintenance_payload text,maintenance_updated_at bigint);');
 await db.exec('ALTER TABLE routine_templates ADD COLUMN name text, ADD COLUMN facility_id text');
 await db.exec(await fs.readFile(new URL('../sql/routine-forms.sql',import.meta.url),'utf8'));
 for(const r of routines)await db.query('INSERT INTO routine_templates VALUES($1,$2,$3)',[r.id,r.name,r.facilityId]);
@@ -97,7 +97,7 @@ try{
   console.log('PASS all',matches.length,'matching tasks, other tasks excluded');
   const one={id:'order1',title:task.name,assignedAccount:123,propertyId:site,status:'progress'};
   const two={...one,id:'order2'};
-  for(const t of [one,two])await db.query('INSERT INTO work_orders VALUES($1,$2)',[t.id,JSON.stringify(t)]);
+  for(const t of [one,two])await db.query('INSERT INTO mechanical_work_orders VALUES($1,$2)',[t.id,JSON.stringify(t)]);
   const photo=await sharp({create:{width:4,height:5,channels:3,background:'red'}}).png().toBuffer();
   const values=['0','data:image/png;base64,'+photo.toString('base64'),'否'];
   const answers=Object.fromEntries(questions.map((q,i)=>[q.id,values[i]]));
@@ -136,7 +136,7 @@ try{
   app.use((err,req,res,next)=>res.sendStatus(err.code==='23514'?503:500));
   assert.equal((await sendFile(commit,changed)).status,503);
   assert.deepEqual((await db.query('SELECT * FROM routine_forms')).rows,before.rows);
-  await db.exec("ALTER TABLE routine_forms DROP CONSTRAINT only_existing;UPDATE work_orders SET payload=jsonb_set(payload::jsonb,'{status}',to_jsonb('done'::text))::text WHERE id='order1'");
+  await db.exec("ALTER TABLE routine_forms DROP CONSTRAINT only_existing;UPDATE mechanical_work_orders SET maintenance_payload=jsonb_set(maintenance_payload::jsonb,'{status}',to_jsonb('done'::text))::text WHERE maintenance_id='order1'");
   assert.equal((await sendFile(commit,changed)).status,200);
   assert.equal((await sendFile(commit,changed)).status,409);
   const [old,future]=await read(c=>attachForms(c,[{...one,status:'done'},{...one,id:'next'}]));

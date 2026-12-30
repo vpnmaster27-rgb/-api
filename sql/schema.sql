@@ -9,20 +9,68 @@ CREATE TABLE IF NOT EXISTS public.users (
   password TEXT NOT NULL,
   group_label TEXT,
   supervisor BOOLEAN NOT NULL DEFAULT FALSE,
-  group_unruled TEXT
+  group_unruled TEXT, remarks text
 );
 
-CREATE TABLE IF NOT EXISTS public.work_orders (
-  id TEXT PRIMARY KEY,
-  payload TEXT NOT NULL,
-  updated_at DOUBLE PRECISION NOT NULL DEFAULT 0
-);
-
-CREATE INDEX IF NOT EXISTS work_orders_updated_at_idx
-  ON public.work_orders (updated_at DESC);
+  CREATE TABLE IF NOT EXISTS public.mechanical_work_orders (
+    kind text GENERATED ALWAYS AS (CASE WHEN maintenance_id IS NOT NULL THEN 'maintenance'
+      WHEN repair_id IS NOT NULL THEN 'repair' WHEN emergency_id IS NOT NULL THEN 'emergency' ELSE 'manual' END) STORED,
+    id text GENERATED ALWAYS AS (coalesce(maintenance_id,repair_id,emergency_id::text,manual_id::text)) STORED,
+    maintenance_id text UNIQUE, repair_id text UNIQUE, emergency_id uuid UNIQUE, manual_id uuid UNIQUE,
+    maintenance_payload text, maintenance_updated_at double precision,
+    payload jsonb, revision integer, updated_at bigint, status text,
+    external_event_id text UNIQUE, category text, occurred_at timestamptz, location text,
+    severity text CHECK (severity IN ('YELLOW','RED')), description text,
+    images jsonb CHECK (jsonb_typeof(images)='array'), created_at timestamptz, remarks text,
+    PRIMARY KEY (kind,id),
+    CHECK (num_nonnulls(maintenance_id,repair_id,emergency_id,manual_id)=1),
+    CHECK (CASE WHEN maintenance_id IS NOT NULL THEN
+        maintenance_payload IS NOT NULL AND maintenance_updated_at IS NOT NULL AND num_nonnulls(payload,revision,updated_at)=0
+      ELSE maintenance_payload IS NULL AND maintenance_updated_at IS NULL AND num_nonnulls(payload,revision,updated_at)=3 END),
+    CHECK (manual_id IS NULL OR status IS NOT NULL),
+    CHECK (CASE WHEN emergency_id IS NOT NULL THEN num_nonnulls(external_event_id,category,occurred_at,location,severity)=5
+      ELSE num_nonnulls(external_event_id,category,occurred_at,location,severity,description,images,created_at)=0 END)
+  );
+  CREATE INDEX IF NOT EXISTS mechanical_updated_idx ON public.mechanical_work_orders(maintenance_updated_at DESC) WHERE maintenance_id IS NOT NULL;
+  CREATE INDEX IF NOT EXISTS mechanical_owner_idx ON public.mechanical_work_orders((payload->>'assignedToId'));
+  CREATE TABLE IF NOT EXISTS public.cleaning_work_orders (LIKE public.mechanical_work_orders INCLUDING ALL);
+  CREATE TABLE IF NOT EXISTS public.security_work_orders (LIKE public.mechanical_work_orders INCLUDING ALL);
 
 ALTER TABLE public.users ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.work_orders ENABLE ROW LEVEL SECURITY;
-
-REVOKE ALL ON TABLE public.users, public.work_orders FROM anon, authenticated, service_role;
+ALTER TABLE public.mechanical_work_orders ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.security_work_orders ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.cleaning_work_orders ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.users, public.mechanical_work_orders, public.security_work_orders, public.cleaning_work_orders FROM PUBLIC, anon, authenticated, service_role;
 REVOKE ALL ON SEQUENCE public.users_id_seq FROM anon, authenticated, service_role;
+
+CREATE OR REPLACE FUNCTION public.initialize_emergency_dispatch() RETURNS trigger LANGUAGE plpgsql
+SET search_path=public,pg_temp AS $$
+BEGIN
+  NEW.status := 'OPEN';
+  NEW.payload := jsonb_build_object(
+    'id','emergency-'||NEW.emergency_id::text,'externalEventId',NEW.external_event_id,'source','partner',
+    'title',NEW.category||'｜'||NEW.location,'category',NEW.category,'item','外部異常通報',
+    'date',to_char(NEW.occurred_at AT TIME ZONE 'Asia/Taipei','YYYY/MM/DD'),
+    'occurredAt',NEW.occurred_at,'createdAt',(extract(epoch from coalesce(NEW.created_at,now()))*1000)::bigint,
+    'location',NEW.location,'building',NEW.location,'severity',NEW.severity,
+    'description',coalesce(NEW.description,''),'images',coalesce(NEW.images,'[]'::jsonb),
+    'photo',coalesce(NEW.images->>0,''),'status','todo','mobileStatus','todo',
+    'assignedToId',null,'assignedTo',null,'acceptedAt',null,'completedAt',null,
+    'pausedMs',0,'pausedAt',null,'timeline',jsonb_build_array(jsonb_build_object(
+      'time',(extract(epoch from now())*1000)::bigint,'text','外部異常通報：進入緊急異常共同待接取')));
+  RETURN NEW;
+END $$;
+
+REVOKE ALL ON FUNCTION public.initialize_emergency_dispatch() FROM PUBLIC,anon,authenticated,service_role;
+DROP TRIGGER IF EXISTS initialize_emergency_dispatch ON public.mechanical_work_orders;
+CREATE TRIGGER initialize_emergency_dispatch BEFORE INSERT ON public.mechanical_work_orders
+  FOR EACH ROW WHEN (NEW.emergency_id IS NOT NULL) EXECUTE FUNCTION public.initialize_emergency_dispatch();
+CREATE OR REPLACE FUNCTION public.receive_mechanical_emergency(event jsonb) RETURNS jsonb
+ LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $fn$
+ INSERT INTO public.mechanical_work_orders(emergency_id,external_event_id,category,occurred_at,location,severity,description,images,created_at,revision,updated_at)
+ VALUES(gen_random_uuid(),event->>'external_event_id',event->>'category',(event->>'occurred_at')::timestamptz,event->>'location',event->>'severity',
+   coalesce(event->>'description',''),coalesce(event->'images','[]'::jsonb),now(),1,(extract(epoch from now())*1000)::bigint)
+ RETURNING jsonb_build_object('id',emergency_id,'status',status,'payload',payload)
+ $fn$;
+REVOKE ALL ON FUNCTION public.receive_mechanical_emergency(jsonb) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.receive_mechanical_emergency(jsonb) TO service_role;

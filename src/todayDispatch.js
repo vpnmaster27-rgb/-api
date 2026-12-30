@@ -75,7 +75,7 @@ export async function listToday(req,res,next) {
       if (kind==='emergency'){
         const midnight=Date.parse(date+'T00:00:00+08:00');
         rows.push(...await conn.query(`SELECT payload - 'photo' - 'photos' - 'notes' - 'description' - 'timeline' AS payload,revision
-          FROM public.manual_emergencies WHERE (payload->>'createdAt')::bigint >= $1`,[midnight]));
+          FROM public.mechanical_work_orders WHERE manual_id IS NOT NULL AND (payload->>'createdAt')::bigint >= $1`,[midnight]));
       }
       const tasks=[];
       for (const row of rows) {

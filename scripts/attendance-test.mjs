@@ -12,7 +12,7 @@ test('absence task returns on a later dispatch day only after original employee 
     if(sql.includes('public.staff_schedule_days'))return [];
     if(sql.includes('JOIN public.task_auto_assignments'))return assignment.date<args[0]&&task.assignmentSource==='automatic_supervisor'?[{id:task.id,payload:JSON.stringify(task),assignment}]:[];
     if(sql.startsWith('SELECT id, account'))return exists?[{id:20,account:103008,username:'原處理人',role,is_present:present}]:[];
-    if(sql.startsWith('UPDATE public.work_orders')){task=JSON.parse(args[0]);return [];}
+    if(sql.startsWith('UPDATE public.mechanical_work_orders')){task=JSON.parse(args[0]);return [];}
     throw Error('Must not change rotation records: '+sql);
   }};
   assert.equal(await returnAttendanceTasks(conn,'2026-12-01'),0,'Do not return on the original dispatch day');
@@ -75,7 +75,7 @@ test('logged dispatch with a stale preview is routed to supervisor without consu
     if(sql.includes('JOIN public.task_auto_assignments'))return [...tasks].map(([id,task])=>({id,payload:JSON.stringify(task),assignment}));
     if(sql.startsWith('SELECT is_present'))return [{is_present:false}];
     if(sql.includes('WHERE supervisor=true'))return [{id:1,account:115070,username:'主管',role:'機電'}];
-    if(sql.startsWith('UPDATE public.work_orders')){tasks.set(args[2],JSON.parse(args[0]));return [];}
+    if(sql.startsWith('UPDATE public.mechanical_work_orders')){tasks.set(args[2],JSON.parse(args[0]));return [];}
     throw Error(sql);
   }};
   const untouched=JSON.stringify([...tasks].slice(1));
@@ -108,13 +108,13 @@ test('attendance comes from DB, while original automatic assignment remains inta
 test('stale employee upload cannot overwrite supervisor unassigned state',async()=>{
   const source=fs.readFileSync(new URL('../src/routes/tasks.js',import.meta.url),'utf8')
     .replace(/^import .*;\r?\n/gm,'').replaceAll('export ','')+'\nglobalThis.saveTask=upsertTask;';
-  const context=vm.createContext({Router:()=>({get(){},post(){},put(){}}),taskDeadlineAt:()=>1,
+  const context=vm.createContext({json:()=>()=>{},Router:()=>({get(){},post(){},put(){}}),taskDeadlineAt:()=>1,
     requireSession:()=>{},DEFAULT_DISPATCH_TIME:'08:00',persistTaskAssets:async(_conn,task)=>task,Date,Map,Number,String,JSON});
   vm.runInContext(source,context);
   const previous={id:'test',autoAssignment:{account:103008,preview:false},assignedAccount:115070,
     technicianId:1,assignedTo:'主管',assignmentSource:'automatic_supervisor',assignedSupervisor:true,
     status:'pending',mobileStatus:'unassigned',acceptedAt:null,completedAt:null,mobileDispatchDate:'2026-12-01'};
-  const conn={async query(sql){if(sql.startsWith('SELECT payload'))return [{payload:JSON.stringify(previous)}];return [{id:'test'}];}};
+  const conn={async query(sql){if(sql.startsWith('SELECT maintenance_payload AS payload'))return [{payload:JSON.stringify(previous)}];return [{id:'test'}];}};
   const saved=await context.saveTask(conn,{...previous,assignedAccount:103008,assignedTo:'陳文鑫',
     status:'progress',mobileStatus:'waiting_upload',acceptedAt:123,autoAssignment:{preview:true}});
   assert.equal(saved.assignedAccount,115070);
@@ -123,7 +123,7 @@ test('stale employee upload cannot overwrite supervisor unassigned state',async(
   assert.equal(saved.autoAssignment.preview,false);
   const returned={...previous,assignedAccount:103008,assignedTo:'陳文鑫',assignmentSource:'automatic_return',
     assignedSupervisor:false,unassignedReason:null,mobileStatus:'todo',attendanceReturnDate:'2026-12-02'};
-  const returnConn={async query(sql){if(sql.startsWith('SELECT payload'))return [{payload:JSON.stringify(returned)}];return [{id:'test'}];}};
+  const returnConn={async query(sql){if(sql.startsWith('SELECT maintenance_payload AS payload'))return [{payload:JSON.stringify(returned)}];return [{id:'test'}];}};
   const after=await context.saveTask(returnConn,previous);
   assert.equal(after.assignedAccount,103008);
   assert.equal(after.mobileStatus,'todo');
@@ -131,7 +131,7 @@ test('stale employee upload cannot overwrite supervisor unassigned state',async(
   assert.equal(after.attendanceReturnDate,'2026-12-02');
   const scheduled={...previous,assignmentSource:'automatic_schedule',mobileDispatchDate:undefined,
     assignedAccount:103008,assignedTo:'陳文鑫',mobileStatus:'todo',autoAssignment:{account:103008,preview:true,scheduleDigest:'current-file'}};
-  const scheduleConn={async query(sql){if(sql.startsWith('SELECT payload'))return [{payload:JSON.stringify(scheduled)}];return [{id:'test'}];}};
+  const scheduleConn={async query(sql){if(sql.startsWith('SELECT maintenance_payload AS payload'))return [{payload:JSON.stringify(scheduled)}];return [{id:'test'}];}};
   const refreshed=await context.saveTask(scheduleConn,{...scheduled,assignedAccount:115035,assignedTo:'舊班表人員'});
   assert.equal(refreshed.assignedAccount,103008);
   assert.equal(refreshed.assignedTo,'陳文鑫');

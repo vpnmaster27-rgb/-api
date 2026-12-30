@@ -33,9 +33,9 @@ export async function seedSensorDispatch(conn) {
   for (const [sensor, name] of Object.entries(sensors)) {
     for (const [level, label] of Object.entries(levels)) {
       const event = key(sensor, level);
-      const [row] = await conn.query(`INSERT INTO public.emergency_tasks
-        (external_event_id, category, occurred_at, location, severity, description)
-      VALUES ($1,$2,NOW(),$3,$4,$5) ON CONFLICT(external_event_id) DO NOTHING RETURNING id,payload`,
+      const [row] = await conn.query(`INSERT INTO public.mechanical_work_orders
+      (emergency_id,created_at,updated_at,revision,images,external_event_id,category,occurred_at,location,severity,description)
+      VALUES (gen_random_uuid(),now(),(extract(epoch FROM now())*1000)::bigint,1,'[]'::jsonb,$1,$2,NOW(),$3,$4,$5) ON CONFLICT(external_event_id) DO NOTHING RETURNING id,payload`,
       [event, '【測試】烽火台', '模擬配電盤－'+name, level === 'FLASHING_RED' ? 'RED' : level, '烽火台測試設備的異常派工。']);
       if (!row) continue;
       const payload = {
@@ -47,7 +47,7 @@ export async function seedSensorDispatch(conn) {
         sensorVisible: false, sensorCase: initial(), status: 'unassigned', mobileStatus: 'unassigned',
         timeline: [],
       };
-      await conn.query("UPDATE public.emergency_tasks SET status='UNASSIGNED',payload=$2::jsonb WHERE id=$1", [row.id, JSON.stringify(payload)]);
+      await conn.query("UPDATE public.mechanical_work_orders SET status='UNASSIGNED',payload=$2::jsonb WHERE emergency_id=$1", [row.id, JSON.stringify(payload)]);
     }
   }
 }
@@ -56,9 +56,9 @@ export async function seedSensorDispatch(conn) {
 // INSERT trigger builds the standard App payload. save() publishes just one.
 async function createStationGroup(conn, sensor, at) {
   const name = stationPoint(sensor);
-  const rows = await conn.query(`INSERT INTO public.emergency_tasks
-    (external_event_id,category,occurred_at,location,severity,description)
-    SELECT event_id, '烽火台', $2, $3, CASE WHEN event_id=$4 THEN 'YELLOW' ELSE 'RED' END, $5
+  const rows = await conn.query(`INSERT INTO public.mechanical_work_orders
+      (emergency_id,created_at,updated_at,revision,images,external_event_id,category,occurred_at,location,severity,description)
+      SELECT gen_random_uuid(),now(),(extract(epoch FROM now())*1000)::bigint,1,'[]'::jsonb,event_id, '烽火台', $2, $3, CASE WHEN event_id=$4 THEN 'YELLOW' ELSE 'RED' END, $5
     FROM unnest($1::text[]) AS t(event_id)
     RETURNING id,external_event_id,payload,revision`,
     [sensorKeys(sensor), new Date(at), '台北車站｜'+name, key(sensor,'YELLOW'), '台北車站烽火台通知｜'+name]);
@@ -78,7 +78,7 @@ async function createStationGroup(conn, sensor, at) {
 
 async function loadGroup(conn, sensor, initializeAt = null) {
   check(Object.hasOwn(sensors, sensor) || stationPoint(sensor), '找不到感測器。', 404);
-  const rows = await conn.query('SELECT id,payload,revision FROM public.emergency_tasks WHERE external_event_id=ANY($1::text[]) ORDER BY id FOR UPDATE', [sensorKeys(sensor)]);
+  const rows = await conn.query('SELECT id,payload,revision FROM public.mechanical_work_orders WHERE emergency_id IS NOT NULL AND external_event_id=ANY($1::text[]) ORDER BY id FOR UPDATE', [sensorKeys(sensor)]);
   if (!rows.length && initializeAt != null && stationPoint(sensor)) return createStationGroup(conn,sensor,initializeAt);
   check(rows.length === 3 && rows.every(row => row.payload.sensorTest === true), '工單尚未初始化。', 503);
   return rows;
@@ -120,7 +120,7 @@ async function save(conn, rows, state, now) {
       completedAt: state.completedAt ?? null, date: new Date(state.startedAt ?? now).toLocaleDateString('en-CA', {timeZone:'Asia/Taipei'}).replaceAll('-', '/'),
       notes: [notes, draft].filter(Boolean).join('\n'), lastModifiedAt: now,
     };
-    await conn.query('UPDATE public.emergency_tasks SET status=$2,payload=$3::jsonb,revision=revision+1,updated_at=$4 WHERE id=$1',
+    await conn.query('UPDATE public.mechanical_work_orders SET status=$2,payload=$3::jsonb,revision=revision+1,updated_at=$4 WHERE emergency_id=$1',
       [row.id, databaseStatus, JSON.stringify(payload), now]);
     row.payload = payload;
     row.revision++;
@@ -169,8 +169,8 @@ async function applySignal(conn, rows, body) {
   if (state.level && priority.indexOf(body.level) <= priority.indexOf(state.level)) {
     // Deduplicate delayed retries even after approval without invalidating an open form.
     const ignored = { type:'ignored', occurredAt:body.occurredAt, at:now, cycle:state.cycle, eventId:body.eventId, to:body.level };
-    await conn.query(`UPDATE public.emergency_tasks SET payload=jsonb_insert(payload,
-      '{sensorCase,history,-1}', $2::jsonb, true) WHERE id=ANY($1::uuid[])`,
+    await conn.query(`UPDATE public.mechanical_work_orders SET payload=jsonb_insert(payload,
+      '{sensorCase,history,-1}', $2::jsonb, true) WHERE emergency_id=ANY($1::uuid[])`,
       [rows.map(row=>row.id),JSON.stringify(ignored)]);
     return 'ignored_priority';
   }
@@ -224,7 +224,7 @@ export async function approveStation(transaction, sensor, body, operator, clear 
     // to yellow. Compare the live lamp with the most recent received change.
     const latest = history.filter(e => e.cycle === cycle && e.occurredAt && ['ignored','signal'].includes(e.type))
       .reduce((prev,e) => e.occurredAt >= prev.occurredAt ? e : prev, {to:level,occurredAt:signalAt});
-    await conn.query("UPDATE public.emergency_tasks SET payload=jsonb_set(payload,'{stationReview}',$2::jsonb) WHERE id=$1",
+    await conn.query("UPDATE public.mechanical_work_orders SET payload=jsonb_set(payload,'{stationReview}',$2::jsonb) WHERE emergency_id=$1",
       [target.id, JSON.stringify({id, until:Date.now()+30000})]);
     return {rowId:target.id, cycle, historySize:history.length, level:latest.to, occurredAt:latest.occurredAt};
   });
@@ -251,7 +251,7 @@ export async function approveStation(transaction, sensor, body, operator, clear 
     });
   } catch (error) {
     // A crashed worker's reservation also expires on its own.
-    await transaction(conn => conn.query("UPDATE public.emergency_tasks SET payload=payload-'stationReview' WHERE id=$1 AND payload#>>'{stationReview,id}'=$2",
+    await transaction(conn => conn.query("UPDATE public.mechanical_work_orders SET payload=payload-'stationReview' WHERE emergency_id=$1 AND payload#>>'{stationReview,id}'=$2",
       [reserved.rowId,id])).catch(() => {});
     throw error;
   }
@@ -351,8 +351,8 @@ export async function sensorOverview(conn) {
   // Existing Android builds read completed incidents through this endpoint.
   // Include one history per station point, never the in-progress draft.
   const completed = await conn.query(`SELECT payload->>'sensorId' AS sensor,
-    payload#>'{sensorCase,history}' AS history FROM public.emergency_tasks
-    WHERE payload->>'stationBeacon'='true' AND payload->>'sensorLevel'='YELLOW'
+    payload#>'{sensorCase,history}' AS history FROM public.mechanical_work_orders
+    WHERE emergency_id IS NOT NULL AND payload->>'stationBeacon'='true' AND payload->>'sensorLevel'='YELLOW'
     AND (payload#>'{sensorCase,history}' @> '[{"type":"clear"}]'::jsonb OR payload#>'{sensorCase,history}' @> '[{"type":"maintenance_closed"}]'::jsonb)`);
   const records = completed.map(({sensor,history}) => {
     const closed = new Set(history.filter(e=>e.type==='clear'||e.type==='maintenance_closed').map(e=>e.cycle));

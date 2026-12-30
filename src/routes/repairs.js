@@ -22,7 +22,7 @@ async function targetPerson(conn, account) {
 }
 async function insertRepair(conn, body, user, legacy = false) {
   if (!body || !/^repair-[\w-]{1,90}$/.test(body.id || '')) repairError(400, '案件識別碼不正確');
-  const [existing] = await conn.query('SELECT payload,revision FROM public.repair_tasks WHERE id=$1', [body.id]);
+  const [existing] = await conn.query('SELECT payload,revision FROM public.mechanical_work_orders WHERE repair_id=$1', [body.id]);
   // Old local snapshots may only import once, never overwrite a transferred task.
   if(existing){
     if((existing.payload.source==='web')!==!!user.web && !legacy)repairError(409,'案件編號已使用');
@@ -54,9 +54,9 @@ async function insertRepair(conn, body, user, legacy = false) {
     completedAt: status === 'done' ? (Number(body.completedAt) || Date.now()) : null,
     pausedMs: legacy ? Math.max(0, Number(body.pausedMs) || 0) : 0,
     pausedAt: status === 'parts' ? (Number(body.pausedAt) || Date.now()) : null };
-  const [saved] = await conn.query('INSERT INTO public.repair_tasks(id,payload,revision,updated_at) VALUES($1,$2,1,$3) ON CONFLICT(id) DO NOTHING RETURNING payload,revision', [task.id,JSON.stringify(task),Date.now()]);
+  const [saved] = await conn.query('INSERT INTO public.mechanical_work_orders(repair_id,payload,revision,updated_at) VALUES($1,$2,1,$3) ON CONFLICT(repair_id) DO NOTHING RETURNING payload,revision', [task.id,JSON.stringify(task),Date.now()]);
   if (saved) return taskFrom(saved);
-  const [current] = await conn.query('SELECT payload,revision FROM public.repair_tasks WHERE id=$1',[task.id]);
+  const [current] = await conn.query('SELECT payload,revision FROM public.mechanical_work_orders WHERE repair_id=$1',[task.id]);
   return taskFrom(current);
 }
 const webRepairSummary=({id,title,assignedTo,building,facilityId,status,createdAt,date,category})=>
@@ -99,7 +99,7 @@ function operationTime(body,now){
 }
 async function mutate(req, transfer) {
   const task=await withDispatchTransaction(async conn => {
-    const [row] = await conn.query('SELECT payload,revision FROM public.repair_tasks WHERE id=$1 FOR UPDATE',[req.params.id]);
+    const [row] = await conn.query('SELECT payload,revision FROM public.mechanical_work_orders WHERE repair_id=$1 FOR UPDATE',[req.params.id]);
     if (!row) repairError(404,'找不到此叫修案件');
     const previous = taskFrom(row);
     const action=transfer?'transfer':req.body?.status;
@@ -132,7 +132,7 @@ async function mutate(req, transfer) {
         VALUES($1,$2,$3,'nonroutine',$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT(id) DO UPDATE SET started_at=EXCLUDED.started_at,completed_at=EXCLUDED.completed_at,revision=EXCLUDED.revision,status=EXCLUDED.status,paused_ms=EXCLUDED.paused_ms,paused_at=EXCLUDED.paused_at,received_at=NOW()`,
         [id,previous.id,previous.title,previous.assignedToId,previous.assignedTo,Number(timing.acceptedAt), transfer ? now : next.completedAt,next.revision,transfer ? 'transferred' : repairStatus(next),pausedMs,transfer ? null : next.pausedAt || null]);
     }
-    await conn.query('UPDATE public.repair_tasks SET payload=$1,revision=$2,updated_at=$3 WHERE id=$4',[JSON.stringify(next),next.revision,now,next.id]);
+    await conn.query('UPDATE public.mechanical_work_orders SET payload=$1,revision=$2,updated_at=$3 WHERE repair_id=$4',[JSON.stringify(next),next.revision,now,next.id]);
     return next;
   });
   if(!transfer&&repairStatus(task)==='done')await syncCompletedTaskLogs();

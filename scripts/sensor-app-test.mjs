@@ -16,7 +16,7 @@ function fixture(){
     if(sql.startsWith('SELECT id,payload'))return rows;
     if(sql.includes('FROM public.users'))return [{...worker,is_present:args[0]===worker.account}];
     if(sql.includes('INSERT INTO public.app_notifications')){notifications.push(args[0]);return [{id:4}];}
-    if(sql.startsWith('UPDATE public.emergency_tasks')||sql.includes('INSERT INTO public.app_push_deliveries'))return [];
+    if(sql.startsWith('UPDATE public.mechanical_work_orders')||sql.includes('INSERT INTO public.app_push_deliveries'))return [];
     if(sql.startsWith('CREATE '))return [];
     if(sql.startsWith('INSERT INTO dispatch_private.sensor_photos')){
       assert.equal((await sharp(args[1]).metadata()).format,'jpeg');

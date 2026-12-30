@@ -150,7 +150,7 @@ export async function requireSubmission(conn,task){
 }
 
 async function checkOwner(conn,id,user,lock=false){
-  const [row]=await conn.query('SELECT payload FROM public.work_orders WHERE id=$1'+(lock?' FOR UPDATE':''),[id]);
+  const [row]=await conn.query('SELECT maintenance_payload AS payload FROM public.mechanical_work_orders WHERE maintenance_id=$1'+(lock?' FOR UPDATE':''),[id]);
   if(!row)throw fail('找不到工單',404);
   const task=JSON.parse(row.payload);
   if(!user.account||String(task.assignedAccount??task.assignedToId)!==String(user.account))throw fail('只有目前處理人可存取這份表單',403);
@@ -173,7 +173,7 @@ export async function submitForm(read,write,id,user,body){
     const action=!previous?'首次填答':same?'重新填答':'補作答';
     const time=Date.now();
     task.timeline=[...(task.timeline||[]),{time,text:user.username+'：'+action,account:String(user.account),formVersion:form.version}];
-    await conn.query('UPDATE public.work_orders SET payload=$1,updated_at=$2 WHERE id=$3',[JSON.stringify(task),time,id]);
+    await conn.query('UPDATE public.mechanical_work_orders SET maintenance_payload=$1,maintenance_updated_at=$2 WHERE maintenance_id=$3',[JSON.stringify(task),time,id]);
     await conn.query(`INSERT INTO public.routine_form_submissions(task_id,template_id,version,questions,answers,account)
       VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(task_id) DO UPDATE SET template_id=$2,version=$3,questions=$4,answers=$5,account=$6,submitted_at=now()`,
       [id,form.template_id,form.version,JSON.stringify(form.questions),JSON.stringify(answers),String(user.account)]);

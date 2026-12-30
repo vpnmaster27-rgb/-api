@@ -1,18 +1,25 @@
 // Database revisions are advanced by transactional triggers, including writes
 // from another API instance or direct SQL. No task bodies are polled unchanged.
-const fields={work_orders:'t.id,t.payload,t.updated_at',repair_tasks:'t.id,t.payload,t.revision,t.updated_at',
-  emergency_tasks:'t.id,t.payload,t.revision,t.updated_at,t.status',task_work_times:'t.*'};
+// Source strings are durable revision keys shared with existing log cursors.
+const streams={
+  work_orders:['t.id,t.maintenance_payload AS payload,t.maintenance_updated_at AS updated_at','maintenance'],
+  repair_tasks:['t.id,t.payload,t.revision,t.updated_at','repair'],
+  emergency_tasks:['t.id,t.payload,t.revision,t.updated_at,t.status','emergency'],
+  task_work_times:['t.*',null]
+};
 export async function readChanges(conn,source,after=0){
-  if(!fields[source])throw Error('Unknown cache source');
+  if(!Object.hasOwn(streams,source))throw Error('Unknown cache source');
   const [head]=await conn.query('SELECT version FROM public.read_revisions WHERE source=$1',[source]);
   if(!head)throw Error('Read-cache schema is not initialized');
   const version=Number(head.version);
   // A restored database may have an older revision than a local checkpoint.
   const cursor=after>version?0:after;
   if(version===cursor)return {version,changes:[]};
-  const changes=await conn.query(`SELECT c.record_id,c.version AS change_version,c.deleted,${fields[source]}
-    FROM public.read_changes c LEFT JOIN public.${source} t ON t.id::text=c.record_id
-    WHERE c.source=$1 AND c.version>$2 ORDER BY c.version,c.record_id`,[source,cursor]);
+  const [fields,kind]=streams[source];
+  const join=kind?'public.mechanical_work_orders t ON t.kind=$3 AND t.id=c.record_id':'public.task_work_times t ON t.id::text=c.record_id';
+  const changes=await conn.query(`SELECT c.record_id,c.version AS change_version,c.deleted,${fields}
+    FROM public.read_changes c LEFT JOIN ${join}
+    WHERE c.source=$1 AND c.version>$2 ORDER BY c.version,c.record_id`,kind?[source,cursor,kind]:[source,cursor]);
   // Advance to the version read BEFORE the delta query. Concurrent newer rows
   // may be reread once, but can never be skipped due to commit ordering.
   return {version,changes};

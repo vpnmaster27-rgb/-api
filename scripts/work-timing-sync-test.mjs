@@ -45,10 +45,10 @@ try {
   console.log('    rejections        =', JSON.stringify(mixed.body.rejections));
 
   // 2) 歷史紀錄：已改派但軌跡看得到他 → 應接受但標記 historical，且不改工單
-  const before = (await pool.query('SELECT payload FROM public.work_orders WHERE id=$1', [HISTORICAL_TASK])).rows[0]?.payload;
+  const before = (await pool.query('SELECT maintenance_payload AS payload FROM public.mechanical_work_orders WHERE maintenance_id=$1', [HISTORICAL_TASK])).rows[0]?.payload;
   const historical = await post([record('e2e-historical', HISTORICAL_TASK)]);
   console.log('\n[2] 歷史補傳 status =', historical.status, JSON.stringify(historical.body));
-  const after = (await pool.query('SELECT payload FROM public.work_orders WHERE id=$1', [HISTORICAL_TASK])).rows[0]?.payload;
+  const after = (await pool.query('SELECT maintenance_payload AS payload FROM public.mechanical_work_orders WHERE maintenance_id=$1', [HISTORICAL_TASK])).rows[0]?.payload;
   console.log('    工單 payload 未被改寫 =', before === after);
 
   // 3) 重送同一筆：應幂等 ack，且不會重複寫入 log
@@ -92,7 +92,7 @@ try {
 } finally {
   if (server) await new Promise((resolve) => server.close(resolve));
   await pool.query('DELETE FROM public.task_work_times WHERE id = ANY($1)', [ids]).catch(() => {});
-  await pool.query('DELETE FROM public.work_orders WHERE id = $1', ['log-e2e-temp']).catch(() => {});
+  await pool.query('DELETE FROM public.mechanical_work_orders WHERE maintenance_id = $1', ['log-e2e-temp']).catch(() => {});
   await pool.query('DELETE FROM public.app_sessions WHERE token_hash=$1', [tokenHash]).catch(() => {});
   const left = (await pool.query('SELECT COUNT(*)::int AS n FROM public.task_work_times WHERE id = ANY($1)', [ids]).catch(() => ({ rows: [{ n: -1 }] }))).rows[0].n;
   console.log('\n清理後剩餘測試列 =', left);

@@ -81,7 +81,7 @@ function fixture(){
     if(sql.startsWith('SELECT id,payload'))return rows;
     if(sql.includes('jsonb_set'))rows[args[0]].payload.stationReview=JSON.parse(args[1]);
     else if(sql.includes("payload-'stationReview'"))delete rows[args[0]].payload.stationReview;
-    else if(!sql.startsWith('UPDATE public.emergency_tasks SET status='))throw Error(sql);
+    else if(!sql.startsWith('UPDATE public.mechanical_work_orders SET status='))throw Error(sql);
     return [];
   }};
   return {rows,conn,approve:(clear,revision=5,user=supervisor)=>

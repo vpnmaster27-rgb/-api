@@ -128,16 +128,7 @@ function period(q) {
 async function loadPeriod(c,{from,to}) {
   const rows=[];
   const missing = [];
-  for (const [kind, table] of Object.entries({
-    repair: 'repair_tasks',
-    maintenance: 'work_orders',
-    manual: 'manual_emergencies',
-    emergency: 'emergency_tasks',
-  })) {
-    if (kind === 'emergency' && !(await c.query("SELECT to_regclass('public.emergency_tasks') AS name"))[0].name) {
-      missing.push(kind);
-      continue;
-    }
+  for (const kind of ['repair','maintenance','manual','emergency']) {
     const links =
       kind === 'maintenance'
         ? 'ARRAY(SELECT asset_id FROM public.work_order_assets WHERE work_order_id=t.id)'
@@ -160,10 +151,10 @@ async function loadPeriod(c,{from,to}) {
         ) grouped WHERE first_signal >= $1 AND first_signal < $2
       ) filtered WHERE p->>'sensorTest'='true' AND p->>'sensorLevel'='YELLOW' AND events IS NOT NULL`:'';
     const found=await c.query(`WITH orders AS NOT MATERIALIZED (
-      SELECT id,payload::jsonb AS p FROM public.${table}
+      SELECT id,coalesce(payload,maintenance_payload::jsonb) AS p FROM public.mechanical_work_orders WHERE kind=$3
     ) SELECT id,${links} AS assets,p - ARRAY['photo','images','description','timeline','notes','equipment','attachments']::text[] AS p
       FROM orders t WHERE ${kind==='emergency'?"p->>'sensorTest' IS DISTINCT FROM 'true' AND ":''}
-      ${date} >= $1::bigint AND ${date} < $2::bigint ${sensor}`,[from,to]);
+      ${date} >= $1::bigint AND ${date} < $2::bigint ${sensor}`,[from,to,kind]);
     for (const { id, p, assets } of found) {
       if (kind === 'emergency' && p.sensorTest === true) {
         rows.push(...sensorCycles(p,id));

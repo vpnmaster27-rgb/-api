@@ -159,20 +159,20 @@ export async function saveEntry(c, section, b) {
     const entity = need(b.entity),
       local = need(b.local_id);
     const stores = {
-      建物: 'asset_facilities',
-      人員: 'users',
-      設備: 'assets',
-      工單: 'work_orders',
-      叫修: 'repair_tasks',
-      緊急事件: 'emergency_tasks',
-      手動通報: 'manual_emergencies',
-      SOP: 'ops_sops',
+      建物: 'asset_facilities WHERE id',
+      人員: 'users WHERE account',
+      設備: 'assets WHERE id',
+      工單: 'mechanical_work_orders WHERE maintenance_id',
+      叫修: 'mechanical_work_orders WHERE repair_id',
+      緊急事件: 'mechanical_work_orders WHERE emergency_id',
+      手動通報: 'mechanical_work_orders WHERE manual_id',
+      SOP: 'ops_sops WHERE id',
     };
     if (!Object.hasOwn(stores, entity)) fail(400, '無效的資料類型');
     if (
       !(
         await c.query(
-          `SELECT 1 FROM public.${stores[entity]} WHERE ${entity === '人員' ? 'account' : 'id'}::text=$1`,
+          `SELECT 1 FROM public.${stores[entity]}::text=$1`,
           [local]
         )
       ).length

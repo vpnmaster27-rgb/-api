@@ -141,12 +141,12 @@ function fakeDatabase() {
     if(sql.includes('WHERE supervisor=true'))return [{id:99,account:115070,username:'主管',role:'機電'}];
     if(sql.startsWith('SELECT id, account'))return structuredClone(this.people);
     if(sql.startsWith('SELECT state FROM'))return states.has(v[0]) ? [{state:structuredClone(states.get(v[0]))}] : [];
-    if(sql.startsWith('SELECT id, payload'))return [...tasks].map(([id,payload])=>({id,payload:JSON.stringify(payload)}));
+    if(sql.includes('maintenance_payload AS payload FROM public.mechanical_work_orders'))return [...tasks].map(([id,payload])=>({id,payload:JSON.stringify(payload)}));
     if(sql.startsWith('SELECT task_key'))return [...states].map(([task_key,state])=>({task_key,state:structuredClone(state)}));
     if(sql.startsWith('SELECT work_order_id'))return [...logs].map(([work_order_id,assignment])=>({work_order_id,assignment:structuredClone(assignment)}));
     if(sql.startsWith('INSERT INTO public.task_auto_assignments')) {if(!logs.has(v[0]))logs.set(v[0],JSON.parse(v[2]));return [];}
     if(sql.startsWith('INSERT INTO public.task_rotation_states')) {states.set(v[0],JSON.parse(v[1]));return [];}
-    if(sql.startsWith('UPDATE public.work_orders')) {tasks.set(v[2],JSON.parse(v[0]));return [];}
+    if(sql.startsWith('UPDATE public.mechanical_work_orders')) {tasks.set(v[2],JSON.parse(v[0]));return [];}
     throw Error(sql);
   }};
 }

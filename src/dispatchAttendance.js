@@ -30,8 +30,8 @@ export function applyAttendanceResult(task, present, supervisor) {
 // The dispatch log is authoritative even if an older client restored a preview.
 // Recheck only today's untouched tasks; transfers and work already started stay put.
 export async function reconcileDispatchedAttendance(conn, dateKey) {
-  const rows = await conn.query(`SELECT w.id,w.payload,a.assignment
-    FROM public.work_orders w JOIN public.task_auto_assignments a ON a.work_order_id=w.id
+  const rows = await conn.query(`SELECT w.id,w.maintenance_payload AS payload,a.assignment
+    FROM public.mechanical_work_orders w JOIN public.task_auto_assignments a ON a.work_order_id=w.maintenance_id
     WHERE a.assignment->>'date'=$1 FOR UPDATE OF w`, [dateKey]);
   let corrected = 0;
   for (const row of rows) {
@@ -52,7 +52,7 @@ export async function reconcileDispatchedAttendance(conn, dateKey) {
         text:`自動轉交主管：${assignment.username || task.assignedTo} 未出勤 → ${next.technicianName}（未分派）`}];
     }
     if (JSON.stringify(next) === JSON.stringify(task)) continue;
-    await conn.query('UPDATE public.work_orders SET payload=$1,updated_at=$2 WHERE id=$3',
+    await conn.query('UPDATE public.mechanical_work_orders SET maintenance_payload=$1,maintenance_updated_at=$2 WHERE maintenance_id=$3',
       [JSON.stringify(next),Date.now(),row.id]);
     corrected++;
   }
@@ -62,10 +62,10 @@ export async function reconcileDispatchedAttendance(conn, dateKey) {
 // Run during daily dispatch only. Keep checking older unattended absence tasks
 // until their original automatic recipient returns to work.
 export async function returnAttendanceTasks(conn, dateKey) {
-  const rows = await conn.query(`SELECT w.id,w.payload,a.assignment
-    FROM public.work_orders w JOIN public.task_auto_assignments a ON a.work_order_id=w.id
+  const rows = await conn.query(`SELECT w.id,w.maintenance_payload AS payload,a.assignment
+    FROM public.mechanical_work_orders w JOIN public.task_auto_assignments a ON a.work_order_id=w.maintenance_id
     WHERE a.assignment->>'date'<$1
-      AND w.payload::jsonb->>'assignmentSource'='automatic_supervisor'
+      AND w.maintenance_payload::jsonb->>'assignmentSource'='automatic_supervisor'
     FOR UPDATE OF w`, [dateKey]);
   let returned = 0;
   for (const row of rows) {
@@ -84,7 +84,7 @@ export async function returnAttendanceTasks(conn, dateKey) {
       status:'pending',mobileStatus:'todo',acceptedAt:null,completedAt:null,
       attendanceReturnedAt:time,attendanceReturnDate:dateKey,
       timeline:[...(task.timeline || []),{time,text:`出勤恢復自動轉回：${task.assignedTo || task.technicianName} → ${person.username}（待接取）`}] };
-    await conn.query('UPDATE public.work_orders SET payload=$1,updated_at=$2 WHERE id=$3',
+    await conn.query('UPDATE public.mechanical_work_orders SET maintenance_payload=$1,maintenance_updated_at=$2 WHERE maintenance_id=$3',
       [JSON.stringify(next),time,row.id]);
     returned++;
   }

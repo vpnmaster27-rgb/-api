@@ -91,6 +91,6 @@ export async function persistTaskAssets(conn,task,catalog) {
     await conn.query(`INSERT INTO public.work_order_assets(work_order_id,asset_id,match_source)
       SELECT $1,id,'rule' FROM public.assets WHERE id=ANY($2::uuid[]) ON CONFLICT(work_order_id,asset_id) DO NOTHING`,[String(task.id),decorated.assetIds]);
   }
-  await conn.query('UPDATE public.work_orders SET payload=$1,updated_at=$2 WHERE id=$3',[JSON.stringify(decorated),Date.now(),String(task.id)]);
+  await conn.query('UPDATE public.mechanical_work_orders SET maintenance_payload=$1,maintenance_updated_at=$2 WHERE maintenance_id=$3',[JSON.stringify(decorated),Date.now(),String(task.id)]);
   return decorated;
 }

@@ -32,7 +32,7 @@ tasksRouter.post('/tasks/:id/takeover',requireSession,async(req,res,next)=>{
   try{
     if(req.authUser.supervisor!==true)return res.status(403).json({message:'只有主管可以接手逾期任務'});
     const task=await withDispatchTransaction(async conn=>{
-      const [row]=await conn.query('SELECT payload FROM public.work_orders WHERE id=$1 FOR UPDATE',[req.params.id]);
+      const [row]=await conn.query('SELECT maintenance_payload AS payload FROM public.mechanical_work_orders WHERE maintenance_id=$1 FOR UPDATE',[req.params.id]);
       if(!row)throw Object.assign(new Error('找不到此工單'),{status:404});
       const previous=JSON.parse(row.payload);
       if(String(previous.assignedAccount??previous.assignedToId)===String(req.authUser.account)||previous.assignedTo===req.authUser.username){
@@ -81,7 +81,7 @@ async function readTasks(conn, visible) {
 async function upsertTask(conn, task, catalog, completions, mutation) {
   if(task.dispatchTime!=null&&!validDispatchTime(task.dispatchTime))throw Object.assign(new Error('分派時間必須為 HH:mm，例如 08:00'),{status:400});
   let savedTask = withoutFormData(task);
-  const [existing] = await conn.query('SELECT payload FROM public.work_orders WHERE id=$1 FOR UPDATE', [String(task.id)]);
+  const [existing] = await conn.query('SELECT maintenance_payload AS payload FROM public.mechanical_work_orders WHERE maintenance_id=$1 FOR UPDATE', [String(task.id)]);
   const previous = existing ? JSON.parse(existing.payload) : null;
   // Preserve explicit facility identities on updates from older Web clients.
   if(previous?.routineTemplateId)savedTask.routineTemplateId=previous.routineTemplateId;
@@ -138,12 +138,12 @@ async function upsertTask(conn, task, catalog, completions, mutation) {
   }
   if(savedTask.status==='done'||savedTask.mobileStatus==='done')await requireSubmission(conn,previous);
   const updated = await conn.query(
-    `INSERT INTO public.work_orders (id, payload, updated_at)
+    `INSERT INTO public.mechanical_work_orders(maintenance_id,maintenance_payload,maintenance_updated_at)
      VALUES ($1, $2, $3)
-     ON CONFLICT (id) DO UPDATE
-     SET payload = EXCLUDED.payload, updated_at = EXCLUDED.updated_at
-     WHERE COALESCE((public.work_orders.payload::jsonb->>'transferredAt')::bigint, 0)
-       <= COALESCE((EXCLUDED.payload::jsonb->>'transferredAt')::bigint, 0)
+     ON CONFLICT (maintenance_id) DO UPDATE
+     SET maintenance_payload = EXCLUDED.maintenance_payload, maintenance_updated_at = EXCLUDED.maintenance_updated_at
+     WHERE COALESCE((public.mechanical_work_orders.maintenance_payload::jsonb->>'transferredAt')::bigint, 0)
+       <= COALESCE((EXCLUDED.maintenance_payload::jsonb->>'transferredAt')::bigint, 0)
      RETURNING id`,
     [String(savedTask.id), JSON.stringify(savedTask), Date.now()],
   );
@@ -254,13 +254,13 @@ tasksRouter.post('/tasks/initialize', async (req, res, next) => {
       return res.status(400).json({ error: 'invalid_tasks', message: '任務資料格式不正確' });
     }
     const result = await withDispatchTransaction(async (conn) => {
-      const current = await conn.query('SELECT COUNT(*)::int AS task_count FROM public.work_orders');
+      const current = await conn.query('SELECT COUNT(*)::int AS task_count FROM public.mechanical_work_orders WHERE maintenance_id IS NOT NULL');
       const time = mutationTime();
       let imported = 0;
       let catalog;
       for (const originalTask of tasks) {
         const task = markForToday(originalTask);
-        const exists = await conn.query('SELECT id FROM public.work_orders WHERE id = $1', [String(task.id)]);
+        const exists = await conn.query('SELECT id FROM public.mechanical_work_orders WHERE maintenance_id = $1', [String(task.id)]);
         if (exists.length) continue;
         catalog ??= await loadAssetCatalog(conn);
         await upsertTask(conn, task, catalog, undefined, { time, operator: WEB_OPERATOR });
@@ -303,7 +303,7 @@ tasksRouter.post('/tasks/sync', async (req, res, next) => {
         }
       }
       for (const id of deletedIds) {
-        const [row] = await conn.query('SELECT payload FROM public.work_orders WHERE id=$1 FOR UPDATE', [id]);
+        const [row] = await conn.query('SELECT maintenance_payload AS payload FROM public.mechanical_work_orders WHERE maintenance_id=$1 FOR UPDATE', [id]);
         if (!row) continue;
         try { assertLatestMutation(JSON.parse(row.payload),req.body?.baseVersions?.[id]); }
         catch (error) {
@@ -311,7 +311,7 @@ tasksRouter.post('/tasks/sync', async (req, res, next) => {
           conflicts.push({ id, message: error.message });
           continue;
         }
-        await conn.query('DELETE FROM public.work_orders WHERE id = $1', [id]);
+        await conn.query('DELETE FROM public.mechanical_work_orders WHERE maintenance_id = $1', [id]);
         deleted++;
       }
       await rotateScheduledTasks(conn, taipeiDateKey(), false);
@@ -332,7 +332,7 @@ async function transferOrder(req,res,next) {
     const result = await withDispatchTransaction(async (conn) => {
       const [person] = await conn.query('SELECT id, account, username, supervisor FROM public.users WHERE account = $1', [Number(req.body.account)]);
       if (!person) return { status: 400, message: '找不到指定處理人' };
-      const [row] = await conn.query('SELECT payload FROM public.work_orders WHERE id = $1 FOR UPDATE', [req.params.id]);
+      const [row] = await conn.query('SELECT maintenance_payload AS payload FROM public.mechanical_work_orders WHERE maintenance_id = $1 FOR UPDATE', [req.params.id]);
       if (!row) return { status: 404, message: '找不到此工單' };
       const previous = JSON.parse(row.payload);
       const time = mutationTime(previous);
@@ -360,7 +360,7 @@ async function transferOrder(req,res,next) {
         mobileDispatchedAt: previous.mobileDispatchDate ? previous.mobileDispatchedAt : time,
         timeline: [...(previous.timeline || []), { time, text: `任務轉移：${from} → ${person.username}（操作人：${actor}）` }],
       }), time, actor);
-      const updated = await conn.query('UPDATE public.work_orders SET payload = $1, updated_at = $2 WHERE id = $3 AND payload = $4 RETURNING id', [JSON.stringify(task), time, req.params.id, row.payload]);
+      const updated = await conn.query('UPDATE public.mechanical_work_orders SET maintenance_payload = $1, maintenance_updated_at = $2 WHERE maintenance_id = $3 AND maintenance_payload = $4 RETURNING id', [JSON.stringify(task), time, req.params.id, row.payload]);
       return updated.length ? { task } : { status: 409, message: '工單已更新，請重新整理後再轉移' };
     });
     if (result.status) return res.status(result.status).json({ message: result.message });

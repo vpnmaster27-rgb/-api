@@ -11,7 +11,7 @@ const manage = (req) => req.authAccess?.isAdmin || req.authUser.supervisor === t
 async function readable(c, req, kind, id) {
   if (manage(req)) return;
   if (kind !== 'repair') fail(403, '僅限主管查閱');
-  const [row] = await c.query('SELECT payload FROM public.repair_tasks WHERE id=$1', [id]);
+  const [row] = await c.query('SELECT payload FROM public.mechanical_work_orders WHERE repair_id=$1', [id]);
   if (!row || !ownsRepair(row.payload, req.authUser)) fail(403, '案件已轉派或無權查閱');
 }
 export function createOperationsRouter(read = withDb, write = withDispatchTransaction, auth = requireSession) {
@@ -62,7 +62,7 @@ export function createOperationsRouter(read = withDb, write = withDispatchTransa
           await readable(c, req, kind, id);
           if (kind === 'emergency' && req.query.cycle) {
             const [row] = await c.query(
-              "SELECT payload#>'{sensorCase,history}' AS history FROM public.emergency_tasks WHERE id=$1",
+              "SELECT payload#>'{sensorCase,history}' AS history FROM public.mechanical_work_orders WHERE emergency_id=$1",
               [id]
             );
             const events = (row?.history || [])
@@ -85,19 +85,13 @@ export function createOperationsRouter(read = withDb, write = withDispatchTransa
             'SELECT id,stage,author,captured_at,uploaded_at,octet_length(content) AS bytes FROM public.ops_files WHERE kind=$1 AND task_id=$2 ORDER BY uploaded_at',
             args
           );
-          const stores = {
-            manual: 'manual_emergencies',
-            emergency: 'emergency_tasks',
-            maintenance: 'work_orders',
-            repair: 'repair_tasks',
-          };
-          if (!Object.hasOwn(stores, kind)) fail(400, '案件種類錯誤');
+          if (!['manual','emergency','maintenance','repair'].includes(kind)) fail(400, '案件種類錯誤');
           const [info] = await c.query(
             `SELECT payload::jsonb->>'description' AS description,
         payload::jsonb->'timeline' AS timeline,payload::jsonb->'applicableSops' AS sops,payload::jsonb->>'locationNote' AS location, payload::jsonb->>'photo' AS photo,
         payload::jsonb->>'floorName' AS floor,payload::jsonb->>'spaceName' AS space,payload::jsonb->>'assetName' AS asset
-        FROM public.${stores[kind]} WHERE id=$1`,
-            [id]
+        FROM (SELECT coalesce(payload,maintenance_payload::jsonb) AS payload FROM public.mechanical_work_orders WHERE kind=$2 AND id=$1) AS task`,
+            [id, kind]
           );
           if(kind==='maintenance'&&Array.isArray(info?.timeline)){
             for(const e of info.timeline)if(e.formVersion)events.push({occurred_at:e.time,action:e.text.split('：').pop(),operator_name:e.text.split('：')[0],detail:{}});
@@ -145,7 +139,7 @@ export function createOperationsRouter(read = withDb, write = withDispatchTransa
         fail(400, '無法讀取照片，請更換檔案');
       }
       await write(async (c) => {
-        const [row] = await c.query('SELECT payload FROM public.repair_tasks WHERE id=$1 FOR UPDATE', [
+        const [row] = await c.query('SELECT payload FROM public.mechanical_work_orders WHERE repair_id=$1 FOR UPDATE', [
           req.params.id,
         ]);
         if (
@@ -188,9 +182,9 @@ export function createOperationsRouter(read = withDb, write = withDispatchTransa
       const id = req.params.id;
       const list = await read((c) =>
         c.query(
-          `SELECT w.id, w.payload::jsonb->>'title' AS title,w.payload::jsonb->>'status' AS status FROM public.work_order_assets a JOIN public.work_orders w ON w.id=a.work_order_id WHERE a.asset_id=$1 AND ($3 OR coalesce(w.payload::jsonb->>'assignedAccount',w.payload::jsonb->>'assignedToId')=$4)
-      UNION ALL SELECT id,payload->>'title',payload->>'status' FROM public.repair_tasks WHERE payload->>'assetId'=$2 AND ($3 OR payload->>'assignedToId'=$4)
-      UNION ALL SELECT id::text,payload->>'title',payload->>'status' FROM public.manual_emergencies WHERE payload->>'assetId'=$2 AND ($3 OR payload->>'assignedToId'=$4)`,
+          `SELECT w.id, w.maintenance_payload::jsonb->>'title' AS title,w.maintenance_payload::jsonb->>'status' AS status FROM public.work_order_assets a JOIN public.mechanical_work_orders w ON w.maintenance_id=a.work_order_id WHERE a.asset_id=$1 AND ($3 OR coalesce(w.maintenance_payload::jsonb->>'assignedAccount',w.maintenance_payload::jsonb->>'assignedToId')=$4)
+      UNION ALL SELECT id,payload->>'title',payload->>'status' FROM public.mechanical_work_orders WHERE repair_id IS NOT NULL AND payload->>'assetId'=$2 AND ($3 OR payload->>'assignedToId'=$4)
+      UNION ALL SELECT id::text,payload->>'title',payload->>'status' FROM public.mechanical_work_orders WHERE manual_id IS NOT NULL AND payload->>'assetId'=$2 AND ($3 OR payload->>'assignedToId'=$4)`,
           [id, id, manage(req), String(req.authUser.account)]
         )
       );

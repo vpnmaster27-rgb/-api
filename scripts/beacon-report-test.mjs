@@ -50,15 +50,15 @@ const otherEquipment=summarizeBeaconReports([...tasks,{...tasks[0],equipmentId:'
 // Exercise the real reports route with a read-only in-memory transport, never the live DB.
 const fixtures=sql=>{
   if(sql.includes('FROM public.users'))return [];
-  if(sql.includes('FROM public.work_orders'))return [
+  if(sql==='work_orders')return [
     {id:'routine',title:'保養',cycle:'月'},{id:'test-cobie',title:'設備測試'},
     {id:'wo-ABCD',caseType:'emergency',title:'網站通報'},{id:'wo-XYZ',caseType:'repair',title:'網站叫修'},
     {id:'wo-same',caseType:'repair',title:' 保 養 '},{id:'wo-source',caseType:'emergency',title:'ＡＢＣ維護'}
   ].map(t=>({payload:JSON.stringify(t)}));
-  if(sql.includes('FROM public.repair_tasks'))return [{payload:{id:'repair-123',title:'烽火台電源維修',createdByAccount:1}}];
-  if(sql.includes('FROM public.manual_emergencies'))return [{id:'manual-1',title:'手機通報'}];
-  if(sql.includes('FROM public.emergency_tasks'))return [...tasks,{id:'external',source:'partner',title:'外部通報'}].map(payload=>({payload}));
-  if(sql.includes('FROM public.task_work_times'))return [
+  if(sql==='repair_tasks')return [{payload:{id:'repair-123',title:'烽火台電源維修',createdByAccount:1}}];
+  if(sql.includes('FROM public.mechanical_work_orders WHERE manual_id IS NOT NULL'))return [{id:'manual-1',title:'手機通報'}];
+  if(sql==='emergency_tasks')return [...tasks,{id:'external',source:'partner',title:'外部通報'}].map(payload=>({payload}));
+  if(sql==='task_work_times')return [
     ...['external','missing','test-cobie','repair-123','wo-same','wo-source'].map(task_id=>({task_id,task_title:'舊計時',task_kind:'nonroutine',account:1,started_at:start,completed_at:start+1000,status:'done'})),
     {task_id:'sensor-0',task_title:'烽火台',task_kind:'nonroutine',account:1,employee_name:'人員',started_at:start,completed_at:start+70000,status:'done'},
     {task_id:'old',task_title:'【測試】烽火台黃燈｜舊資料',task_kind:'nonroutine',account:1,employee_name:'人員',started_at:start,completed_at:start+70000,status:'done'},
@@ -68,11 +68,11 @@ const fixtures=sql=>{
 let deltaReads=0;
 const conn={async query(sql,args){
   if(sql.includes('FROM public.routine_templates'))return [{name:'保養',source:'abc維護'}];
-  if(sql.includes('FROM public.users')||sql.includes('FROM public.manual_emergencies'))return fixtures(sql);
+  if(sql.includes('FROM public.users')||sql.includes('FROM public.mechanical_work_orders WHERE manual_id IS NOT NULL'))return fixtures(sql);
   if(sql.startsWith('SELECT version'))return [{version:1}];
   assert.match(sql,/FROM public.read_changes/);
   deltaReads++;
-  return fixtures('FROM public.'+args[0]).map((row,i)=>({...row,id:String(i),record_id:String(i),change_version:1,deleted:false}));
+  return fixtures(args[0]).map((row,i)=>({...row,id:String(i),record_id:String(i),change_version:1,deleted:false}));
 }};
 const route=fs.readFileSync(new URL('../src/routes/workTiming.js',import.meta.url),'utf8').replace(/^import .*;\r?\n/gm,'').replace('export const workTimingRouter','const workTimingRouter');
 const backend=vm.createContext({Router:express.Router,readCache:createReadCache(),requireSession(){},withDb:fn=>fn(conn),summarizeTiming,taskKind,isBeaconTask,summarizeBeaconReports});

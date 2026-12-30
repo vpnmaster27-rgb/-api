@@ -33,7 +33,7 @@ const sync = async (token, record) => {
 
 const record = (id, taskId, account) => ({ id, taskId, title: '水電度數紀錄表', account, revision: 1, status: 'waiting_upload', startedAt: Date.now(), completedAt: null });
 
-const seedTask = (id) => pool.query('INSERT INTO public.work_orders (id, payload, updated_at) VALUES ($1,$2,$3)', [id, JSON.stringify({
+const seedTask = (id) => pool.query('INSERT INTO public.mechanical_work_orders(maintenance_id,maintenance_payload,maintenance_updated_at) VALUES ($1,$2,$3)', [id, JSON.stringify({
   id, title: '水電度數紀錄表', propertyName: '摩天大樓', status: 'pending', mobileStatus: 'todo',
   assignedTo: '林冠伸', assignedToId: 113046, technicianName: '林冠伸', technicianId: 2,
   mobileDispatchDate: '2026-11-24', startAt: 1795482000000, dueAt: Date.parse('2026-12-01T15:59:59Z'),
@@ -51,14 +51,14 @@ try {
 
   const a = await sync(supervisor.token, record(RECORDS[0], TASK_A, 115070));
   console.log('[A] 主管接取別人的任務 →', a.status, JSON.stringify(a.body));
-  const afterA = JSON.parse((await pool.query('SELECT payload FROM public.work_orders WHERE id=$1', [TASK_A])).rows[0].payload);
+  const afterA = JSON.parse((await pool.query('SELECT maintenance_payload AS payload FROM public.mechanical_work_orders WHERE maintenance_id=$1', [TASK_A])).rows[0].payload);
   console.log('    任務改派給:', afterA.assignedTo, `(${afterA.assignedToId})`, '| 原負責人:', afterA.transferredFrom, '| 來源:', afterA.assignmentSource);
   console.log('    狀態:', afterA.status, '/', afterA.mobileStatus, '| acceptedAt 有值:', Boolean(afterA.acceptedAt));
   console.log('    軌跡:', (afterA.timeline || []).map((e) => e.text).join(' ｜ '));
 
   const b = await sync(otherStaff.token, record(RECORDS[1], TASK_B, 101057));
   console.log('\n[B] 非主管接取別人的任務 →', b.status, JSON.stringify(b.body));
-  const afterB = JSON.parse((await pool.query('SELECT payload FROM public.work_orders WHERE id=$1', [TASK_B])).rows[0].payload);
+  const afterB = JSON.parse((await pool.query('SELECT maintenance_payload AS payload FROM public.mechanical_work_orders WHERE maintenance_id=$1', [TASK_B])).rows[0].payload);
   console.log('    任務是否被動過:', JSON.stringify({ assignedTo: afterB.assignedTo, assignedAccount: afterB.assignedAccount, status: afterB.status }));
 
   const stored = (await pool.query('SELECT id, task_id, account, status FROM public.task_work_times WHERE id = ANY($1)', [RECORDS])).rows;
@@ -69,9 +69,9 @@ try {
 } finally {
   if (server) await new Promise((r) => server.close(r));
   await pool.query('DELETE FROM public.task_work_times WHERE id = ANY($1)', [RECORDS]).catch(() => {});
-  await pool.query('DELETE FROM public.work_orders WHERE id = ANY($1)', [[TASK_A, TASK_B]]).catch(() => {});
+  await pool.query('DELETE FROM public.mechanical_work_orders WHERE maintenance_id = ANY($1)', [[TASK_A, TASK_B]]).catch(() => {});
   for (const hash of sessions) await pool.query('DELETE FROM public.app_sessions WHERE token_hash=$1', [hash]).catch(() => {});
-  const left = (await pool.query('SELECT COUNT(*)::int AS n FROM public.work_orders WHERE id = ANY($1)', [[TASK_A, TASK_B]]).catch(() => ({ rows: [{ n: -1 }] }))).rows[0].n;
+  const left = (await pool.query('SELECT COUNT(*)::int AS n FROM public.mechanical_work_orders WHERE maintenance_id = ANY($1)', [[TASK_A, TASK_B]]).catch(() => ({ rows: [{ n: -1 }] }))).rows[0].n;
   console.log('\n清理後剩餘測試工單 =', left);
   await pool.end().catch(() => {});
 }

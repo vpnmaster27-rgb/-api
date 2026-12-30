@@ -21,9 +21,9 @@ try{
   if(args.includes('--apply')||args.includes('--simulate')){
     try{console.log(JSON.stringify(await withDispatchTransaction(async conn=>{
       const imported=await storeSchedule(conn,schedule,path.basename(filename));
-      const before=await conn.query('SELECT id,payload FROM public.work_orders');
+      const before=await conn.query('SELECT id,maintenance_payload AS payload FROM public.mechanical_work_orders WHERE maintenance_id IS NOT NULL');
       const plan=await replanSchedule(conn,schedule.dates,taipeiDateKey());
-      const after=await conn.query('SELECT id,payload FROM public.work_orders');
+      const after=await conn.query('SELECT id,maintenance_payload AS payload FROM public.mechanical_work_orders WHERE maintenance_id IS NOT NULL');
       const old=new Map(before.map(row=>[row.id,row.payload]));
       const changed=after.flatMap(row=>row.payload===old.get(row.id)?[]:[JSON.parse(row.payload)]);
       const result={...imported,...plan,changed:changed.length,supervisorUnassigned:changed.filter(t=>t.assignmentSource==='automatic_supervisor').length};

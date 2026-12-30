@@ -13,7 +13,7 @@ export async function rotateScheduledTasks(conn, dateKey, dispatchToday = false,
   // A morning task may be previewed for the previous day's 18:00 window.
   const scheduleFrom=taipeiDateKey(Date.parse(`${dateKey}T00:00:00+08:00`)-86400000);
   const schedule=await loadStaffSchedules(conn,scheduleFrom);
-  const rows = await conn.query('SELECT id, payload FROM public.work_orders FOR UPDATE');
+  const rows = await conn.query('SELECT id, maintenance_payload AS payload FROM public.mechanical_work_orders WHERE maintenance_id IS NOT NULL FOR UPDATE');
   const tasks = rows.flatMap(row => { try { return [JSON.parse(row.payload)]; } catch { return []; } });
   const states = new Map((await conn.query('SELECT task_key, state FROM public.task_rotation_states')).map(r => [r.task_key, r.state]));
   const logs = new Map((await conn.query('SELECT work_order_id, assignment FROM public.task_auto_assignments')).map(r => [r.work_order_id, r.assignment]));
@@ -90,7 +90,7 @@ export async function rotateScheduledTasks(conn, dateKey, dispatchToday = false,
           assignedSupervisor:false,assignmentSource:'schedule_pending',unassignedReason:null,status:'pending',mobileStatus:'todo',
           autoAssignment:{account:null,round:state.round,date,preview:!actual,scheduleDigest:schedule.days.get(date),reason:'no_scheduled_candidate'}};
         delete waiting.mobileDispatchDate;
-        if(JSON.stringify(waiting)!==JSON.stringify(task))await conn.query('UPDATE public.work_orders SET payload=$1,updated_at=$2 WHERE id=$3',[JSON.stringify(waiting),Date.now(),task.id]);
+        if(JSON.stringify(waiting)!==JSON.stringify(task))await conn.query('UPDATE public.mechanical_work_orders SET maintenance_payload=$1,maintenance_updated_at=$2 WHERE maintenance_id=$3',[JSON.stringify(waiting),Date.now(),task.id]);
       }
       continue;
     }
@@ -118,7 +118,7 @@ export async function rotateScheduledTasks(conn, dateKey, dispatchToday = false,
       count++;
     }
     if (JSON.stringify(next) !== JSON.stringify(task)) {
-      await conn.query('UPDATE public.work_orders SET payload=$1,updated_at=$2 WHERE id=$3', [JSON.stringify(next),Date.now(),task.id]);
+      await conn.query('UPDATE public.mechanical_work_orders SET maintenance_payload=$1,maintenance_updated_at=$2 WHERE maintenance_id=$3', [JSON.stringify(next),Date.now(),task.id]);
     }
   }
   if (!persisted) await persistStates();

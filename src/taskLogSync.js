@@ -37,13 +37,15 @@ export function createIncrementalLogSync({database=withDb,append=appendTaskLog,r
         const ids=[...affected];
         const records=await conn.query("SELECT * FROM public.task_work_times WHERE task_id=ANY($1::text[]) AND status='done' AND completed_at IS NOT NULL ORDER BY received_at,id",[ids]);
         const missing=ids.filter(id=>!catalog.has(id));
-        if(missing.length)for(const source of sources.slice(0,3)){
-          const rows=await conn.query(`SELECT payload,updated_at FROM public.${source} WHERE id::text=ANY($1::text[]) OR payload::jsonb->>'id'=ANY($1::text[])`,[missing]);
+        if(missing.length){
+          const rows=await conn.query(`SELECT coalesce(payload,maintenance_payload::jsonb) AS payload,
+            coalesce(updated_at,maintenance_updated_at) AS updated_at FROM public.mechanical_work_orders
+            WHERE manual_id IS NULL AND (id=ANY($1::text[]) OR coalesce(payload,maintenance_payload::jsonb)->>'id'=ANY($1::text[]))`,[missing]);
           for(const row of rows){const task=parse(row.payload);catalog.set(String(task.id),{...task,logUpdatedAt:Number(row.updated_at)});}
         }
         const manual=missing.filter(id=>id.startsWith('manual-'));
         if(manual.length){
-          const rows=await conn.query("SELECT payload FROM public.manual_emergencies WHERE payload->>'id'=ANY($1::text[])",[manual]);
+          const rows=await conn.query("SELECT payload FROM public.mechanical_work_orders WHERE manual_id IS NOT NULL AND payload->>'id'=ANY($1::text[])",[manual]);
           for(const row of rows)catalog.set(row.payload.id,row.payload);
         }
         return {next,records,tasks:[...catalog.values()]};

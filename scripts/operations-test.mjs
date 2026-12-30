@@ -18,7 +18,7 @@ const query = async (sql, values = []) => db.query(sql, values);
 pool.query = query;
 pool.connect = async () => ({ query, release() {} });
 await db.exec(
-  'CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role; CREATE TABLE emergency_tasks(id uuid PRIMARY KEY,payload jsonb,status text,revision int,updated_at bigint); CREATE TABLE app_sessions(token_hash text,user_id bigint,last_active_at timestamptz,created_at timestamptz default now())'
+  'CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role; CREATE TABLE app_sessions(token_hash text,user_id bigint,last_active_at timestamptz,created_at timestamptz default now())'
 );
 for (const file of [
   'schema',
@@ -35,7 +35,7 @@ for (const file of [
 ])
   await db.exec(await readFile(new URL('../sql/' + file + '.sql', import.meta.url), 'utf8'));
 await db.exec(
-  "ALTER TABLE users ADD COLUMN role text, ADD COLUMN is_present boolean DEFAULT true, ADD COLUMN must_change_password boolean DEFAULT false; INSERT INTO users(account,username,password,supervisor) VALUES(101,'主任','test',true),(102,'人員','test',false),(103,'主管','test',true); UPDATE users SET role='管理員' WHERE account=101"
+  "ALTER TABLE mechanical_work_orders DISABLE TRIGGER initialize_emergency_dispatch; ALTER TABLE users ADD COLUMN role text, ADD COLUMN is_present boolean DEFAULT true, ADD COLUMN must_change_password boolean DEFAULT false; INSERT INTO users(account,username,password,supervisor) VALUES(101,'主任','test',true),(102,'人員','test',false),(103,'主管','test',true); UPDATE users SET role='管理員' WHERE account=101"
 );
 const { createApp } = await import('../src/app.js');
 const server = createApp().listen(0, '127.0.0.1');
@@ -148,9 +148,9 @@ try {
   };
   await call('repairs', legacy, 201);
   await db.exec(
-    `INSERT INTO work_orders VALUES('w1','{"title":"維護","status":"done"}',1); INSERT INTO emergency_tasks(id,payload) VALUES(gen_random_uuid(),'{"title":"警報","id":"partner-1","source":"partner","severity":"RED","status":"todo","assignedToId":101}')`
+    `INSERT INTO mechanical_work_orders(maintenance_id,maintenance_payload,maintenance_updated_at) VALUES('w1','{"title":"維護","status":"done"}',1); INSERT INTO mechanical_work_orders(emergency_id,external_event_id,category,location,severity,occurred_at,revision,updated_at,payload) VALUES(gen_random_uuid(),gen_random_uuid()::text,$$test$$,$$test$$,$$RED$$,now(),1,1,'{"title":"警報","id":"partner-1","source":"partner","severity":"RED","status":"todo","assignedToId":101}')`
   );
-  await query("UPDATE emergency_tasks SET payload=jsonb_set(payload,'{createdAt}',to_jsonb($1::bigint)) WHERE payload->>'id'='partner-1'",[Date.now()]);
+  await query("UPDATE mechanical_work_orders SET payload=jsonb_set(payload,'{createdAt}',to_jsonb($1::bigint)) WHERE payload->>'id'='partner-1'",[Date.now()]);
   const report = await ops('report');
   const repaired = report.rows.find((r) => r.id === id);
   assert.equal(repaired.acceptedAt, accept.operationAt);
@@ -177,7 +177,7 @@ try {
   assert.equal((await ops('asset/' + asset.id)).length, 2);
   assert.equal((await ops('report?asset=' + asset.id)).rows.length, 2);
   for (const sensorLevel of ['RED', 'FLASHING_RED', 'YELLOW']) {
-    await db.query('INSERT INTO emergency_tasks(id,payload) VALUES(gen_random_uuid(),$1)', [
+    await db.query('INSERT INTO mechanical_work_orders(emergency_id,external_event_id,category,location,severity,occurred_at,revision,updated_at,payload) VALUES(gen_random_uuid(),gen_random_uuid()::text,$$test$$,$$test$$,$$RED$$,now(),1,1,$1)', [
       JSON.stringify({
         sensorLevel,
         sensorTest: true,
@@ -203,7 +203,7 @@ try {
     ]);
   }
   const closedAt=Date.now()-1000;
-  await db.query('INSERT INTO emergency_tasks(id,payload) VALUES(gen_random_uuid(),$1)',[
+  await db.query('INSERT INTO mechanical_work_orders(emergency_id,external_event_id,category,location,severity,occurred_at,revision,updated_at,payload) VALUES(gen_random_uuid(),gen_random_uuid()::text,$$test$$,$$test$$,$$RED$$,now(),1,1,$1)',[
     JSON.stringify({sensorLevel:'YELLOW',sensorTest:true,sensorVisible:false,sensorId:'closed',
       equipmentId:'TPE-STATION',sensorCase:{phase:'done',history:[
         {type:'signal',cycle:1,from:null,to:'RED',at:closedAt-2000},
@@ -262,7 +262,7 @@ try {
   token=adminToken;
   assert.equal((await ops('report?kind=repair')).rows.filter(x=>x.id===repair.id&&x.done).length,1);
   assert.equal((await call('web/repairs')).tasks.find(x=>x.id===repair.id).status,'done');
-  assert.equal((await query('select count(*)::int n from work_orders where id=$1',[repair.id])).rows[0].n,0);
+  assert.equal((await query('select count(*)::int n from mechanical_work_orders where maintenance_id=$1',[repair.id])).rows[0].n,0);
   {
   await ops('master/postings',{...posting,account:102});
   await ops('master/postings',{...posting,account:103,facility_id:other.id});
@@ -272,7 +272,7 @@ try {
   const order={id:'qa-order',title:'保養項目',propertyId:facility_id,cycle:'月',assignedAccount:102,assignedToId:102,
     technicianId:2,assignedTo:'人員',status:'progress',mobileStatus:'todo',mobileDispatchDate:'2026-01-01',startAt:Date.now(),lastModifiedAt:100};
   for(const o of [order,{...order,id:'not-mine',assignedAccount:103,assignedToId:103,assignedTo:'主管',propertyId:other.id}])
-    await query('INSERT INTO work_orders VALUES($1,$2,1)',[o.id,JSON.stringify(o)]);
+    await query('INSERT INTO mechanical_work_orders(maintenance_id,maintenance_payload,maintenance_updated_at) VALUES($1,$2,1)',[o.id,JSON.stringify(o)]);
   assert.deepEqual((await call('tasks/app')).tasks.map(x=>x.id),[order.id]);
   const record={id:randomUUID(),taskId:order.id,account:102,startedAt:Date.now(),completedAt:null,status:'waiting_upload',revision:1,baseVersion:100,clientModifiedAt:1};
   const accepted=await call('work-times/sync',{records:[record]});
@@ -377,7 +377,7 @@ try {
     {...order,id:'qa-future',startAt:midnight+86400000,mobileDispatchDate:date},
     {...order,id:'qa-old',startAt:midnight-1,mobileDispatchDate:date},
     {...order,id:'qa-other-site',mobileDispatchDate:date,propertyId:other.id}]){
-    await query('INSERT INTO work_orders VALUES($1,$2,1)',[o.id,JSON.stringify(o)]);
+    await query('INSERT INTO mechanical_work_orders(maintenance_id,maintenance_payload,maintenance_updated_at) VALUES($1,$2,1)',[o.id,JSON.stringify(o)]);
   }
   const list=await call('today-dispatch/maintenance');
   assert.deepEqual(list.tasks.map(t=>t.id).sort(),['qa-active','qa-order','qa-preview','qa-today','qa-unassigned']);
@@ -413,6 +413,26 @@ try {
   assert.ok(alerts.some(t=>t.id===reported.id));
   await call('emergencies/'+reported.id+'/transfer',{...handoff,account:102,revision:reported.revision});
   await db.exec("UPDATE users SET supervisor=false WHERE account=101; UPDATE users SET role=null WHERE account=102");
+  }
+  {
+  // Same text ID across groups/kinds must not make a different order appear in the App.
+  const legacy = await query("SELECT to_regclass('public.work_orders') a,to_regclass('public.repair_tasks') b,to_regclass('public.emergency_tasks') c,to_regclass('public.manual_emergencies') d");
+  assert.ok(Object.values(legacy.rows[0]).every(value=>value===null));
+  const {createReadCache}=await import('../src/readCache.js');
+  const cache=createReadCache(),conn={query:async(...args)=>(await query(...args)).rows};
+  const key=randomUUID();
+  for (const group of ['mechanical','security','cleaning']){
+    await query(`INSERT INTO public.${group}_work_orders(maintenance_id,maintenance_payload,maintenance_updated_at,remarks) VALUES($1,$2,1,'private')`,[key,JSON.stringify({group})]);
+  }
+  await query("INSERT INTO public.mechanical_work_orders(repair_id,payload,revision,updated_at) VALUES($1,'{}',1,2)",[key]);
+  const read=async source=>(await cache.rows(conn,source)).filter(x=>x.id===key);
+  const [item]=await read('work_orders');
+  assert.equal(JSON.parse(item.payload).group,'mechanical');
+  assert.equal(item.remarks,undefined);
+  assert.equal((await read('repair_tasks')).length,1);
+  await query("DELETE FROM public.mechanical_work_orders WHERE repair_id=$1",[key]);
+  assert.equal((await read('repair_tasks')).length,0);
+  assert.equal((await read('work_orders')).length,1);
   }
   console.log('Operations integration passed');
   if(process.env.OPS_UI_TEST){

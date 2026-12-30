@@ -30,6 +30,6 @@ export async function takeOverWorkOrder(conn,task,user,{time=Date.now(),timingId
     assignmentSource:'supervisor_takeover',unassignedReason:null,status:'progress',mobileStatus:'waiting_upload',
     acceptedAt:startedAt,completedAt:null,timingId,timingRevision:1,pausedMs:0,pausedAt:null,
     timeline:[...(task.timeline||[]),{time,text:`任務轉移：${from} → ${user.username}（主管接手）`}]};
-  await conn.query('UPDATE public.work_orders SET payload=$1,updated_at=$2 WHERE id=$3',[JSON.stringify(next),time,task.id]);
+  await conn.query('UPDATE public.mechanical_work_orders SET maintenance_payload=$1,maintenance_updated_at=$2 WHERE maintenance_id=$3',[JSON.stringify(next),time,task.id]);
   return next;
 }

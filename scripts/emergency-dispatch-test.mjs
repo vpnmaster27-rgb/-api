@@ -20,7 +20,7 @@ try{
   response=await fetch('https://partner-emergency-api.onrender.com/v1/emergency-tasks',{method:'POST',headers:{Authorization:'Bearer '+partner.PARTNER_API_KEY,'Content-Type':'application/json'},body:JSON.stringify(externalBody),signal:AbortSignal.timeout(90000)});
   assert.equal(response.status,409);
   const id='emergency-'+uuid;
-  const [dbTask]=await withDb(c=>c.query('SELECT status,payload FROM public.emergency_tasks WHERE id=$1',[uuid]));
+  const [dbTask]=await withDb(c=>c.query('SELECT status,payload FROM public.mechanical_work_orders WHERE emergency_id=$1',[uuid]));
   assert.equal(dbTask.status,'OPEN');assert.equal(dbTask.payload.id,id);
   server=createApp().listen(0,'127.0.0.1');await new Promise(r=>server.once('listening',r));
   const base=process.env.EMERGENCY_TEST_BASE||`http://127.0.0.1:${server.address().port}`;
@@ -57,9 +57,10 @@ try{
   const report=await(await fetch(base+'/api/reports/task-durations')).json();
   const group=report.groups.find(g=>g.taskId===id);
   assert.equal(group,undefined,'external emergency timing must stay out of manual one-off reports');
-  const [count]=await withDb(c=>c.query('SELECT count(*)::int n FROM public.emergency_tasks WHERE external_event_id=$1',[eventId]));assert.equal(count.n,1);
-  const [shared]=await withDb(c=>c.query(`INSERT INTO public.emergency_tasks(external_event_id,category,occurred_at,location,severity,description)
-    VALUES($1,'POWER',now(),'共同接取測試','YELLOW','Temporary acceptance test') RETURNING id,payload,revision`,[eventId+'-race']));
+  const [count]=await withDb(c=>c.query('SELECT count(*)::int n FROM public.mechanical_work_orders WHERE emergency_id IS NOT NULL AND external_event_id=$1',[eventId]));assert.equal(count.n,1);
+  const [shared]=await withDb(c=>c.query(`INSERT INTO public.mechanical_work_orders
+      (emergency_id,created_at,updated_at,revision,images,external_event_id,category,occurred_at,location,severity,description)
+      VALUES(gen_random_uuid(),now(),(extract(epoch FROM now())*1000)::bigint,1,'[]'::jsonb,$1,'POWER',now(),'共同接取測試','YELLOW','Temporary acceptance test') RETURNING id,payload,revision`,[eventId+'-race']));
   created.push(shared.id);
   const sharedId=shared.payload.id;
   const attempts=await Promise.all([1,2].map(async who=>{
@@ -76,7 +77,7 @@ try{
 }finally{
   if(server)await new Promise(r=>server.close(r));
   await withDb(async c=>{
-    for(const value of created){await c.query('DELETE FROM public.task_work_times WHERE task_id=$1',['emergency-'+value]);await c.query('DELETE FROM public.emergency_tasks WHERE id=$1',[value]);}
+    for(const value of created){await c.query('DELETE FROM public.task_work_times WHERE task_id=$1',['emergency-'+value]);await c.query('DELETE FROM public.mechanical_work_orders WHERE emergency_id=$1',[value]);}
     for(const token of tokens)await c.query('DELETE FROM public.app_sessions WHERE token_hash=$1',[tokenHash(token)]);
   });
   await shutdown();

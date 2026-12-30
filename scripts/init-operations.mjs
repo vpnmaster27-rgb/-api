@@ -10,14 +10,12 @@ try {
       [
         [
           'users',
-          'work_orders',
+          'mechanical_work_orders',
           'asset_facilities',
           'asset_floors',
           'asset_spaces',
           'assets',
           'work_order_assets',
-          'repair_tasks',
-          'emergency_tasks',
           'task_work_times',
           'read_revisions',
         ],

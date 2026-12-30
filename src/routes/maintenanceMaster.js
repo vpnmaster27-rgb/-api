@@ -174,11 +174,11 @@ export function createMaintenanceRouter(read=withDb, write=withDispatchTransacti
         await conn.query('INSERT INTO public.routine_template_assets(template_id,asset_id) SELECT $1, unnest($2::uuid[])',[template.id,assetIds]);
       }
       // Bind older open orders before losing their name-based match on rename.
-      if(old && old.name!==fields.name)await conn.query(`UPDATE public.work_orders
-        SET payload=jsonb_set(payload::jsonb,'{routineTemplateId}',to_jsonb($3::text))::text,updated_at=$4
-        WHERE coalesce(payload::jsonb->>'routineFacilityId',payload::jsonb->>'propertyId',payload::jsonb->>'facilityId')=$1
-        AND payload::jsonb->>'title'=$2 AND payload::jsonb->>'routineTemplateId' IS NULL
-        AND payload::jsonb->>'status' IS DISTINCT FROM 'done' AND payload::jsonb->>'mobileStatus' IS DISTINCT FROM 'done'`,[facilityId,old.name,template.id,Date.now()]);
+      if(old && old.name!==fields.name)await conn.query(`UPDATE public.mechanical_work_orders
+        SET maintenance_payload=jsonb_set(maintenance_payload::jsonb,'{routineTemplateId}',to_jsonb($3::text))::text,maintenance_updated_at=$4
+        WHERE maintenance_id IS NOT NULL AND coalesce(maintenance_payload::jsonb->>'routineFacilityId',maintenance_payload::jsonb->>'propertyId',maintenance_payload::jsonb->>'facilityId')=$1
+        AND maintenance_payload::jsonb->>'title'=$2 AND maintenance_payload::jsonb->>'routineTemplateId' IS NULL
+        AND maintenance_payload::jsonb->>'status' IS DISTINCT FROM 'done' AND maintenance_payload::jsonb->>'mobileStatus' IS DISTINCT FROM 'done'`,[facilityId,old.name,template.id,Date.now()]);
       await conn.query("INSERT INTO public.maintenance_master_changes(section,record_id,changed_fields) VALUES('routines',$1,$2::text[])",[template.id,changed]);
       return {id:template.id,formRemoved:false};
     });

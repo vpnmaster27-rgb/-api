@@ -36,11 +36,11 @@ function memoryStation(){
   const rows=new Map();
   const conn={async query(sql,args){
     if(sql.startsWith('SELECT id,payload'))return args[0].map(id=>rows.get(id)).filter(Boolean);
-    if(sql.startsWith('INSERT INTO public.emergency_tasks'))return args[0].map(id=>{
+    if(sql.startsWith('INSERT INTO public.mechanical_work_orders'))return args[0].map(id=>{
       const row={id,payload:{id},external_event_id:id,revision:1};
       rows.set(id,row);return row;
     });
-    if(sql.startsWith('UPDATE public.emergency_tasks'))return [];
+    if(sql.startsWith('UPDATE public.mechanical_work_orders'))return [];
     throw Error(sql);
   }};
   return {rows,conn};

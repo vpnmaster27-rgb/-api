@@ -43,7 +43,7 @@ emergenciesRouter.post('/emergencies/manual',run(async(req,res)=>{
   if(!user.supervisor&&String(b.assignedToId)!==String(user.account))repairError(403,'僅能指派自己');
   if(b.photo&&(!/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(b.photo)||b.photo.length>2000000))repairError(400,'請選擇較小的照片');
   const task=await withDispatchTransaction(async c=>{
-    const [old]=await c.query('SELECT payload,revision FROM public.manual_emergencies WHERE id=$1',[id]);
+    const [old]=await c.query('SELECT payload,revision FROM public.mechanical_work_orders WHERE manual_id=$1',[id]);
     if(old){
       if(String(old.payload.createdByAccount)!==String(user.account))repairError(409,'案件編號已使用');
       return taskFrom(old);
@@ -58,7 +58,7 @@ emergenciesRouter.post('/emergencies/manual',run(async(req,res)=>{
       building:String(b.building||'').slice(0,160),...place,locationNote:String(b.locationNote||'').slice(0,200),
       photo:b.photo||'',assignedBy:user.username,assignedToId:Number(person.account),assignedTo:person.username,
       createdByAccount:Number(user.account),createdAt:now,status:'todo',mobileStatus:'todo',timeline:[{time:now,text:'手動通報'}]};
-    const [row]=await c.query("INSERT INTO public.manual_emergencies(id,payload,status,updated_at) VALUES($1,$2,'ASSIGNED',$3) RETURNING payload,revision",[id,JSON.stringify(value),now]);
+    const [row]=await c.query("INSERT INTO public.mechanical_work_orders(manual_id,payload,status,updated_at,revision) VALUES($1,$2,'ASSIGNED',$3,1) RETURNING payload,revision",[id,JSON.stringify(value),now]);
     return taskFrom(row);
   });
   res.status(201).json({task});
@@ -68,9 +68,9 @@ const listEmergencies=run(async(req,res)=>{
   const allRows=await withDb(async c=>{
     if(!req.webAdministrator)scope=await appScope(c,req.authUser);
     const external=await readCache.rows(c,'emergency_tasks');
-    if(req.webAdministrator||!(await c.query("SELECT to_regclass('public.manual_emergencies') AS name"))[0].name)return external;
-    const manual=await c.query(`SELECT id,payload,revision,status,updated_at FROM public.manual_emergencies
-      WHERE ($1 OR payload->>'assignedToId'=$2) AND (status!='DONE' OR updated_at>=$3)`,
+    if(req.webAdministrator)return external;
+    const manual=await c.query(`SELECT id,payload,revision,status,updated_at FROM public.mechanical_work_orders
+      WHERE manual_id IS NOT NULL AND ($1 OR payload->>'assignedToId'=$2) AND (status!='DONE' OR updated_at>=$3)`,
       [req.authUser.supervisor===true,String(req.authUser.account),Date.now()-14*86400000]);
     return external.concat(manual);
   });
@@ -143,10 +143,10 @@ emergenciesRouter.get('/web/emergencies',listEmergencies);
 async function mutate(req,transfer,claim=false){
   const manual=req.params.id.startsWith('manual-');
   if(manual&&(req.webAdministrator||claim))repairError(403,'手動通報請由手機處理');
-  const table=manual?'manual_emergencies':'emergency_tasks';
+  const key=manual?'manual_id':'emergency_id';
   const id=uuid(manual?req.params.id.slice(7):req.params.id);
   const task=await withDispatchTransaction(async conn=>{
-    const [row]=await conn.query(`SELECT payload,revision FROM public.${table} WHERE id=$1 FOR UPDATE`,[id]);
+    const [row]=await conn.query(`SELECT payload,revision FROM public.mechanical_work_orders WHERE ${key}=$1 FOR UPDATE`,[id]);
     if(!row)repairError(404,'找不到此緊急異常案件');
     const previous=taskFrom(row),user=req.authUser;
     const today=transfer && !req.webAdministrator && req.body?.todayDispatch===true && await checkToday(conn,'emergency',previous,user,req.body);
@@ -159,7 +159,7 @@ async function mutate(req,transfer,claim=false){
       if(!transfer&&!claim&&req.body?.status!=='waiting_upload')repairError(400,'請使用感測器表單操作。');
       if(!transfer && claim!==(previous.assignedToId==null))repairError(409,'處理人已變更，請重新整理。');
       await sensorAction(conn,previous.sensorId,transfer?'assign':'claim',req.body??{},user,previous.id,today);
-      const [current]=await conn.query('SELECT payload,revision FROM public.emergency_tasks WHERE id=$1',[id]);
+      const [current]=await conn.query('SELECT payload,revision FROM public.mechanical_work_orders WHERE emergency_id=$1',[id]);
       return forApp(taskFrom(current),user);
     }
     if(claim){
@@ -202,7 +202,7 @@ async function mutate(req,transfer,claim=false){
       [timingId,previous.id,previous.title,timing.assignedToId,timing.assignedTo,Number(timing.acceptedAt),transfer?now:next.completedAt,next.revision,transfer?'transferred':repairStatus(next),paused,transfer?null:next.pausedAt||null]);
     }
     const status=({unassigned:'UNASSIGNED',todo:'ASSIGNED',waiting_upload:'IN_PROGRESS',uploaded:'IN_PROGRESS',parts:'PARTS',done:'DONE'})[repairStatus(next)];
-    await conn.query(`UPDATE public.${table} SET payload=$1,revision=$2,updated_at=$3,status=$4 WHERE id=$5`,[JSON.stringify(next),next.revision,now,status,id]);
+    await conn.query(`UPDATE public.mechanical_work_orders SET payload=$1,revision=$2,updated_at=$3,status=$4 WHERE ${key}=$5`,[JSON.stringify(next),next.revision,now,status,id]);
     return next;
   });
   if(!transfer&&repairStatus(task)==='done')await syncCompletedTaskLogs();

@@ -15,13 +15,13 @@ export const workTimingRouter=Router();
 
 const statusError=(status,message)=>Object.assign(new Error(message),{status});
 
-/** 叫修／通報單的資料在獨立資料表，補查一次才能取得大樓名稱 */
 async function resolveLogTask(conn,record,task){
   if(task)return task;
-  const table=String(record.taskId).startsWith('emergency-')?'public.emergency_tasks':'public.repair_tasks';
+  const id=String(record.taskId);
+  const kind=id.startsWith('emergency-')?'emergency':id.startsWith('manual-')?'manual':'repair';
   try{
-    const [row]=await conn.query(`SELECT payload FROM ${table} WHERE id=$1`,[record.taskId]);
-    return row?JSON.parse(row.payload):null;
+    const [row]=await conn.query('SELECT payload FROM public.mechanical_work_orders WHERE kind=$1 AND (id=$2 OR payload->>\'id\'=$2) LIMIT 1',[kind,id]);
+    return row?.payload??null;
   }catch{return null;}
 }
 
@@ -66,7 +66,7 @@ async function storeRecord(conn,record,user,logs){
   if(existing&&(Number(existing.account)!==Number(record.account)||existing.task_id!==record.taskId||Number(existing.started_at)!==Number(record.startedAt))){
     throw statusError(409,'時間紀錄識別碼衝突');
   }
-  const [row]=await conn.query('SELECT payload FROM public.work_orders WHERE id=$1 FOR UPDATE',[record.taskId]);
+  const [row]=await conn.query('SELECT maintenance_payload AS payload FROM public.mechanical_work_orders WHERE maintenance_id=$1 FOR UPDATE',[record.taskId]);
   let task=null;
   try{task=row?JSON.parse(row.payload):null;}catch{task=null;}
   const title=task?.title||String(record.title||'').trim().slice(0,300);
@@ -99,7 +99,7 @@ async function storeRecord(conn,record,user,logs){
       const updated={...task,timingId:record.id,timingRevision:record.revision,lastModifiedAt:modifiedAt,lastModifiedBy:user.username,mobileStatus:record.status,status:record.status==='done'?'done':task.status==='vendor'?'vendor':'progress',
         acceptedAt:record.startedAt,completedAt:record.completedAt,
         timeline:[...(task.timeline||[]),{time:record.completedAt||record.startedAt||Date.now(),text:`${user.username}：${record.status==='done'?'標記完成':record.status==='uploaded'?'已上傳':'接取任務'}`} ]};
-      await conn.query('UPDATE public.work_orders SET payload=$1,updated_at=$2 WHERE id=$3',[JSON.stringify(updated),Date.now(),task.id]);
+      await conn.query('UPDATE public.mechanical_work_orders SET maintenance_payload=$1,maintenance_updated_at=$2 WHERE maintenance_id=$3',[JSON.stringify(updated),Date.now(),task.id]);
       task=updated;
   }
   // 「每筆任務」紀錄：只在這筆工時第一次變成完成時寫一次，重送不會重複。
@@ -161,7 +161,7 @@ workTimingRouter.get('/reports/task-durations',async(_req,res,next)=>{
       const emergencies=await readCache.rows(conn,'emergency_tasks');
       const manual=await conn.query(`SELECT payload->>'id' AS id,payload->>'title' AS title,
         payload->>'createdAt' AS "createdAt",payload->>'date' AS date
-        FROM public.manual_emergencies WHERE payload->>'source'='manual'
+        FROM public.mechanical_work_orders WHERE manual_id IS NOT NULL AND payload->>'source'='manual'
         AND payload->>'createdByAccount' IS NOT NULL
         AND coalesce(payload->>'cycle','')='' AND coalesce(payload->>'automationRuleId','')=''
         AND payload->>'sensorTest' IS DISTINCT FROM 'true'`);

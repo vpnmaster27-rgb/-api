@@ -21,13 +21,13 @@ try{
   const base=process.env.TEST_API_BASE||`http://127.0.0.1:${server.address().port}`;
   const make=id=>({id,title:id,building,assignedToId:115070,assignedTo:user.username,
     status:'waiting_upload',mobileStatus:'waiting_upload',acceptedAt:Date.now()-90000,timingId:randomUUID(),pausedMs:0});
-  await query('INSERT INTO public.repair_tasks(id,payload,revision,updated_at) VALUES($1,$2,1,$3)',[repairId,JSON.stringify(make(repairId)),Date.now()]);
+  await query('INSERT INTO public.mechanical_work_orders(repair_id,payload,revision,updated_at) VALUES($1,$2,1,$3)',[repairId,JSON.stringify(make(repairId)),Date.now()]);
   // DONE database envelope prevents temporary fixture from entering the shared OPEN pool.
-  await query(`INSERT INTO public.emergency_tasks(id,external_event_id,category,occurred_at,location,severity,status,payload,revision,updated_at)
+  await query(`INSERT INTO public.mechanical_work_orders(emergency_id,external_event_id,category,occurred_at,location,severity,status,payload,revision,updated_at)
     VALUES($1,$2,'TEST',now(),'test','YELLOW','DONE',$3,1,$4)`,[uuid,`log-test-${uuid}`,JSON.stringify(make(emergencyId)),Date.now()]);
-  await query('UPDATE public.emergency_tasks SET payload=$1 WHERE id=$2',[JSON.stringify(make(emergencyId)),uuid]);
+  await query('UPDATE public.mechanical_work_orders SET payload=$1 WHERE emergency_id=$2',[JSON.stringify(make(emergencyId)),uuid]);
   const fallback={...make(fallbackId),propertyName:building,status:'done',mobileStatus:'done',completedAt:Date.now()};
-  await query('INSERT INTO public.work_orders(id,payload,updated_at) VALUES($1,$2,$3)',[fallbackId,JSON.stringify(fallback),Date.now()]);
+  await query('INSERT INTO public.mechanical_work_orders(maintenance_id,maintenance_payload,maintenance_updated_at) VALUES($1,$2,$3)',[fallbackId,JSON.stringify(fallback),Date.now()]);
   for(const [route,id] of [['repairs',repairId],['emergencies',emergencyId]]){
     const response=await fetch(`${base}/api/${route}/${id}/status`,{method:'POST',headers:{Authorization:`Bearer ${session.token}`,'Content-Type':'application/json'},body:JSON.stringify({revision:1,status:'done'})});
     assert.equal(response.status,200,await response.text());
@@ -45,9 +45,9 @@ try{
   console.log('PASS: repair and emergency completion, routine history, untimed completion fallback, local export and duplicate-free retries');
 }finally{
   await query('DELETE FROM public.task_work_times WHERE task_id=ANY($1::text[])',[[repairId,emergencyId,fallbackId]]);
-  await query('DELETE FROM public.repair_tasks WHERE id=$1',[repairId]);
-  await query('DELETE FROM public.emergency_tasks WHERE id=$1',[uuid]);
-  await query('DELETE FROM public.work_orders WHERE id=$1',[fallbackId]);
+  await query('DELETE FROM public.mechanical_work_orders WHERE repair_id=$1',[repairId]);
+  await query('DELETE FROM public.mechanical_work_orders WHERE emergency_id=$1',[uuid]);
+  await query('DELETE FROM public.mechanical_work_orders WHERE maintenance_id=$1',[fallbackId]);
   if(session)await query('DELETE FROM public.app_sessions WHERE token_hash=$1',[tokenHash(session.token)]);
   if(server)await new Promise(r=>server.close(r));
   await shutdown();

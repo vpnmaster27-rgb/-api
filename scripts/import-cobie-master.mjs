@@ -24,7 +24,7 @@ try{
     const summary=await withDispatchTransaction(async conn=>{
       const [manager]=await conn.query('SELECT id,account,username,supervisor FROM public.users WHERE account=115070');
       assert(manager?.supervisor,'Target supervisor not found');
-      const before=(await conn.query('SELECT id,payload FROM public.work_orders FOR UPDATE')).map(r=>JSON.parse(r.payload));
+      const before=(await conn.query('SELECT id,maintenance_payload AS payload FROM public.mechanical_work_orders WHERE maintenance_id IS NOT NULL FOR UPDATE')).map(r=>JSON.parse(r.payload));
       const oldStates=new Map(before.map(t=>[t.id,taskState(t)]));
       await conn.query("INSERT INTO public.asset_facilities(id,external_code,name) VALUES('p7','L126','摩天大樓') ON CONFLICT(id) DO UPDATE SET external_code=EXCLUDED.external_code,name=EXCLUDED.name");
       await conn.query(fs.readFileSync(new URL('../sql/maintenance-master.sql',import.meta.url),'utf8'));
@@ -77,11 +77,11 @@ try{
         requiredPeople:1,createdAt:Date.now(),startAt,dueAt:taskDeadlineAt({startAt}),mobileDispatchDate:today,isTest:true,reportedBy:'COBie設備測試',
         description:'分離式空調主機保養維護測試。\n作業對象：COBie 分離式空調主機第 1～7 號，共 7 台。\n請依設備逐台進行檢查、清潔與保養，完成後記錄處理結果。',
         timeline:[{time:Date.now(),text:`建立 COBie 設備測試任務，指定 ${manager.username}（115070）`} ]};
-      await conn.query('INSERT INTO public.work_orders(id,payload,updated_at) VALUES($1,$2,$3) ON CONFLICT(id) DO NOTHING',[testId,JSON.stringify(testTask),Date.now()]);
+      await conn.query('INSERT INTO public.mechanical_work_orders(maintenance_id,maintenance_payload,maintenance_updated_at) VALUES($1,$2,$3) ON CONFLICT(maintenance_id) DO NOTHING',[testId,JSON.stringify(testTask),Date.now()]);
       await conn.query(`INSERT INTO public.work_order_assets(work_order_id,asset_id,match_source) SELECT $1,id,'explicit' FROM public.assets WHERE id=ANY($2::uuid[])
         ON CONFLICT(work_order_id,asset_id) DO UPDATE SET match_source='explicit'`,[testId,split.map(a=>a.id)]);
       const fresh=await loadAssetCatalog(conn);
-      const [current]=await conn.query('SELECT payload FROM public.work_orders WHERE id=$1',[testId]);
+      const [current]=await conn.query('SELECT maintenance_payload AS payload FROM public.mechanical_work_orders WHERE maintenance_id=$1',[testId]);
       const test=await persistTaskAssets(conn,JSON.parse(current.payload),fresh);
       assert.equal(test.equipment.length,7);assert.equal(test.assignedAccount,115070);assert.equal(test.mobileStatus,'todo');
       console.log(JSON.stringify({imported:true,sourceFile:source.sourceFile,floors:Floor.length,spaces:Space.length,categories:AssetCategory.length,models:AssetModel.length,assets:Asset.length,matchedTasks:byTitle,test:{id:test.id,title:test.title,assignedTo:test.assignedTo,account:test.assignedAccount,status:test.mobileStatus,floors:test.floorNames,equipment:test.equipment.map(a=>({name:a.name,floor:a.floor,manufacturer:a.manufacturer,model:a.modelNumber}))}}));

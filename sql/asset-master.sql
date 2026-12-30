@@ -57,7 +57,7 @@ CREATE TABLE IF NOT EXISTS public.maintenance_asset_rules (
   PRIMARY KEY(facility_id,task_title)
 );
 CREATE TABLE IF NOT EXISTS public.work_order_assets (
-  work_order_id TEXT NOT NULL REFERENCES public.work_orders(id) ON DELETE CASCADE,
+  work_order_id TEXT NOT NULL REFERENCES public.mechanical_work_orders(maintenance_id) ON DELETE CASCADE,
   asset_id UUID NOT NULL REFERENCES public.assets(id),
   match_source TEXT NOT NULL CHECK(match_source IN ('rule','explicit')),
   PRIMARY KEY(work_order_id,asset_id)
