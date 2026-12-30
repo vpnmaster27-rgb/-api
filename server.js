@@ -51,7 +51,7 @@ export function createApp({supabase,apiKey,dispatch=triggerAutoDispatch,logger=c
     const validated=validateEvent(req.body);
     if (validated.error) return res.status(400).json({error:'invalid_request',message:validated.error});
     try {
-      const {data,error}=await supabase.from('emergency_tasks').insert(validated.task).select('*').single();
+      const {data,error}=await supabase.rpc('receive_mechanical_emergency',{event:validated.task});
       if (error?.code==='23505') return res.status(409).json({error:'duplicate_event',message:'event_id already exists'});
       if (error||!data?.id) {
         logger.error('[emergency-intake] insert failed',{code:error?.code||'missing_result'});

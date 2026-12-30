@@ -14,7 +14,12 @@ test('required fields, severity, timestamp and image URLs are validated',()=>{
 
 test('HTTP authentication, 201, duplicate 409, malformed 400 and health',async()=>{
   let inserts=0,dispatched=0,mode='success';
-  const supabase={from:()=>({insert:task=>{inserts++;return {select:()=>({single:async()=>mode==='success'?{data:{...task,id:'88f1af5e-32c4-4e6b-a0ee-e36ca07ce690'}}:{error:{code:mode}}})};}})};
+  const supabase={rpc:async(name,{event})=>{
+    assert.equal(name,'receive_mechanical_emergency');
+    assert.equal(event.external_event_id,valid.event_id);
+    inserts++;
+    return mode==='success'?{data:{...event,id:'88f1af5e-32c4-4e6b-a0ee-e36ca07ce690'}}:{error:{code:mode}};
+  }};
   const logs=[];
   const server=createApp({supabase,apiKey:'test-secret',dispatch:async()=>{dispatched++;throw Error('hook error');},logger:{error:(...args)=>logs.push(args)}}).listen(0,'127.0.0.1');
   await new Promise(resolve=>server.once('listening',resolve));
@@ -35,7 +40,7 @@ test('HTTP authentication, 201, duplicate 409, malformed 400 and health',async()
 
 test('201 is returned without waiting for dispatch hook',async()=>{
   let called=false;
-  const supabase={from:()=>({insert:()=>({select:()=>({single:async()=>({data:{id:'test-id'}})})})})};
+  const supabase={rpc:async()=>({data:{id:'test-id'}})};
   const server=createApp({supabase,apiKey:'test-secret',dispatch:()=>{called=true;return new Promise(()=>{});}}).listen(0,'127.0.0.1');
   await new Promise(resolve=>server.once('listening',resolve));
   try{
